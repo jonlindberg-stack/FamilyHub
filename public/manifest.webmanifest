@@ -1,0 +1,11 @@
+{
+  "name": "FamilyHub",
+  "short_name": "FamilyHub",
+  "description": "Familjens planer, uppgifter och vardag samlade på ett ställe.",
+  "lang": "sv-SE",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f3f5f8",
+  "theme_color": "#f3f5f8",
+  "icons": []
+}

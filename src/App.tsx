@@ -1,0 +1,155 @@
+import { useEffect, useState } from 'react'
+
+type IconName = 'home' | 'calendar' | 'check' | 'basket' | 'book' | 'settings' | 'plus' | 'arrow' | 'sun' | 'cloud' | 'clock' | 'more' | 'sparkle' | 'pin'
+
+function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
+  const paths: Record<IconName, React.ReactNode> = {
+    home: <><path d="m3 10 9-7 9 7"/><path d="M5 9v11h14V9M9 20v-6h6v6"/></>,
+    calendar: <><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></>,
+    check: <><path d="m5 12 4 4L19 6"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h10"/></>,
+    basket: <><path d="m5 10 2 10h10l2-10M3 10h18M9 10l3-6 3 6"/></>,
+    book: <><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v17H6.5A2.5 2.5 0 0 0 4 22z"/><path d="M4 5v17M8 7h8M8 11h7"/></>,
+    settings: <><circle cx="12" cy="12" r="3"/><path d="m19.4 15 .1.1 1.4 1.1-1.4 2.4-1.7-.7a8 8 0 0 1-1.7 1l-.3 1.8h-2.8l-.3-1.8a8 8 0 0 1-1.7-1l-1.7.7-1.4-2.4 1.4-1.1a7 7 0 0 1 0-2l-1.4-1.1 1.4-2.4 1.7.7a8 8 0 0 1 1.7-1l.3-1.8h2.8l.3 1.8a8 8 0 0 1 1.7 1l1.7-.7 1.4 2.4-1.4 1.1a7 7 0 0 1 0 2Z" transform="translate(-1 -1)"/></>,
+    plus: <><path d="M12 5v14M5 12h14"/></>, arrow: <><path d="M5 12h14M13 6l6 6-6 6"/></>,
+    sun: <><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></>,
+    cloud: <path d="M20 16.2A4.5 4.5 0 0 0 18 7.5h-1.2A6 6 0 1 0 6 17h12a3.5 3.5 0 0 0 2- .8Z"/>,
+    clock: <><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></>, more: <><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></>,
+    sparkle: <><path d="m12 3 1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2L12 3Z"/><path d="m19 14 1 2 2 1-2 1-1 2-1-2-2-1 2-1 1-2Z"/></>,
+    pin: <><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></>,
+  }
+  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>
+}
+
+const navItems: { icon: IconName; label: string }[] = [
+  { icon: 'home', label: 'Översikt' }, { icon: 'calendar', label: 'Kalender' },
+  { icon: 'check', label: 'Uppgifter' }, { icon: 'basket', label: 'Inköpslista' }, { icon: 'book', label: 'Recept' },
+]
+const events = [
+  { time: '09:30', title: 'Lämning på skolan', person: 'Erik', color: 'blue', icon: '↗' },
+  { time: '15:00', title: 'Pianolektion', person: 'Maja', color: 'cyan', icon: '♫' },
+  { time: '17:30', title: 'Handla mat', person: 'Du', color: 'indigo', icon: '⌂' },
+]
+const initialTasks = [
+  { id: 1, title: 'Vattna växterna', meta: 'Idag · Vardagsrummet', done: false, initials: 'E', tone: 'blue' },
+  { id: 2, title: 'Ta ut återvinningen', meta: 'Idag · Före 18:00', done: false, initials: 'M', tone: 'cyan' },
+  { id: 3, title: 'Packa badväskorna', meta: 'Imorgon · På morgonen', done: true, initials: 'D', tone: 'indigo' },
+]
+
+type Weather = { temperature: number; code: number; location: string }
+type Coordinates = { latitude: number; longitude: number }
+type GeocodeResult = { results?: { name: string; admin1?: string; country?: string; latitude: number; longitude: number }[] }
+type ForecastResult = { current: { temperature_2m: number; weather_code: number } }
+
+const weatherDescription = (code: number) => code === 0 ? 'Klart' : code <= 3 ? 'Växlande molnighet' : code <= 48 ? 'Dimma' : code <= 67 ? 'Regn' : code <= 77 ? 'Snöfall' : code <= 82 ? 'Skurar' : 'Åska'
+const dayName = new Intl.DateTimeFormat('sv-SE', { weekday: 'long' }).format(new Date())
+const dateLong = new Intl.DateTimeFormat('sv-SE', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date())
+const dateShort = new Intl.DateTimeFormat('sv-SE', { day: 'numeric', month: 'short' }).format(new Date())
+
+async function loadWeather(coords: Coordinates, location: string): Promise<Weather> {
+  const params = new URLSearchParams({ latitude: String(coords.latitude), longitude: String(coords.longitude), current: 'temperature_2m,weather_code', timezone: 'auto' })
+  const response = await fetch(`https://api.open-meteo.com/v1/forecast?${params}`)
+  if (!response.ok) throw new Error('Vädret kunde inte hämtas just nu.')
+  const data = await response.json() as ForecastResult
+  return { temperature: Math.round(data.current.temperature_2m), code: data.current.weather_code, location }
+}
+
+export default function App() {
+  const [active, setActive] = useState('Översikt')
+  const [tasks, setTasks] = useState(initialTasks)
+  const [newItem, setNewItem] = useState(false)
+  const [draft, setDraft] = useState('')
+  const [weather, setWeather] = useState<Weather | null>(null)
+  const [weatherBusy, setWeatherBusy] = useState(false)
+  const [weatherError, setWeatherError] = useState('')
+  const [locationOpen, setLocationOpen] = useState(false)
+  const [locationDraft, setLocationDraft] = useState('')
+  const [locationBusy, setLocationBusy] = useState(false)
+  const [locationHint, setLocationHint] = useState('')
+
+  useEffect(() => {
+    const savedLocation = localStorage.getItem('familyhub-weather-city')
+    if (savedLocation) {
+      setLocationDraft(savedLocation)
+      void findCityWeather(savedLocation, false)
+    } else if (!('geolocation' in navigator)) {
+      setWeatherError('Platsinformation saknas i den här webbläsaren. Ange en ort manuellt.')
+    }
+  }, [])
+
+  async function findCityWeather(city: string, persist = true) {
+    if (!city.trim()) return
+    setLocationBusy(true); setWeatherBusy(true); setWeatherError(''); setLocationHint('')
+    try {
+      const response = await fetch(`https://geocoding-api.open-meteo.com/v1/search?${new URLSearchParams({ name: city.trim(), count: '1', language: 'sv', format: 'json' })}`)
+      if (!response.ok) throw new Error('Orten kunde inte sökas just nu.')
+      const data = await response.json() as GeocodeResult
+      const result = data.results?.[0]
+      if (!result) throw new Error('Hittade ingen ort med det namnet. Prova igen.')
+      const label = [result.name, result.admin1, result.country].filter(Boolean).join(', ')
+      setWeather(await loadWeather({ latitude: result.latitude, longitude: result.longitude }, label))
+      if (persist) localStorage.setItem('familyhub-weather-city', city.trim())
+      setLocationDraft(city.trim()); setLocationOpen(false)
+    } catch (error) {
+      setWeatherError(error instanceof Error ? error.message : 'Något gick fel när vädret skulle hämtas.')
+    } finally { setLocationBusy(false); setWeatherBusy(false) }
+  }
+
+  function useDeviceLocation() {
+    setWeatherError(''); setLocationHint(''); setWeatherBusy(true); setLocationBusy(true)
+    if (!navigator.geolocation) {
+      setWeatherError('Platsinformation är inte tillgänglig i den här webbläsaren. Ange en ort manuellt.')
+      setWeatherBusy(false); setLocationBusy(false); return
+    }
+    navigator.geolocation.getCurrentPosition(async position => {
+      try {
+        const coords = { latitude: position.coords.latitude, longitude: position.coords.longitude }
+        const label = `${coords.latitude.toFixed(2)}°, ${coords.longitude.toFixed(2)}°`
+        setWeather(await loadWeather(coords, label))
+        localStorage.removeItem('familyhub-weather-city')
+        setLocationOpen(false); setLocationHint('Visar väder för din aktuella plats.')
+      } catch (error) {
+        setWeatherError(error instanceof Error ? error.message : 'Vädret kunde inte hämtas just nu.')
+      } finally { setWeatherBusy(false); setLocationBusy(false) }
+    }, error => {
+      const message = error.code === error.PERMISSION_DENIED
+        ? 'Platsåtkomst nekades. Ange en ort manuellt eller ändra behörigheten i webbläsaren.'
+        : error.code === error.POSITION_UNAVAILABLE ? 'Din plats kunde inte hittas. Ange en ort manuellt.' : 'Det tog för lång tid att hitta din plats. Försök igen eller ange en ort.'
+      setWeatherError(message); setLocationOpen(true); setWeatherBusy(false); setLocationBusy(false)
+    }, { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 })
+  }
+
+  const addTask = () => {
+    if (!draft.trim()) return
+    setTasks([...tasks, { id: Date.now(), title: draft.trim(), meta: 'Idag · Tillagd nyss', done: false, initials: 'D', tone: 'indigo' }])
+    setDraft(''); setNewItem(false)
+  }
+  const dateParts = new Intl.DateTimeFormat('sv-SE', { weekday: 'short', day: 'numeric', month: 'short' }).formatToParts(new Date())
+  const weekdayShort = dateParts.find(part => part.type === 'weekday')?.value.replace('.', '').toUpperCase() ?? ''
+  const dayNumber = dateParts.find(part => part.type === 'day')?.value ?? ''
+
+  return <div className="app-shell">
+    <aside className="sidebar">
+      <a className="brand" href="#home" aria-label="FamilyHub, startsida"><span className="brand-mark"><span/><span/><span/><span/></span><span>family<span className="brand-light">hub</span></span></a>
+      <div className="workspace-label">ERT HEM</div>
+      <nav className="nav-list" aria-label="Huvudmeny">{navItems.map(item => <button key={item.label} className={`nav-item ${active === item.label ? 'selected' : ''}`} onClick={() => setActive(item.label)}><Icon name={item.icon}/><span>{item.label}</span>{item.label === 'Inköpslista' && <span className="nav-count">4</span>}</button>)}</nav>
+      <div className="sidebar-bottom"><button className="nav-item"><Icon name="settings"/><span>Inställningar</span></button><div className="family-card"><div className="family-avatars"><span className="avatar av-blue">E</span><span className="avatar av-cyan">M</span><span className="avatar av-indigo">D</span></div><div><strong>Familjen Lindberg</strong><small>3 familjemedlemmar</small></div><Icon name="more" size={17}/></div><div className="profile-row"><div className="avatar profile-avatar">D</div><div><strong>Du</strong><small>Familjeadmin</small></div><button aria-label="Profilalternativ" className="icon-button"><Icon name="more"/></button></div></div>
+    </aside>
+
+    <main className="main-area">
+      <header className="topbar"><div className="mobile-brand"><span className="brand-mark"><span/><span/><span/><span/></span> family<span className="brand-light">hub</span></div><div className="breadcrumb">Familjen Lindberg <span>/</span> <b>{active}</b></div><div className="top-actions"><div className="today-pill"><Icon name="calendar" size={16}/> <span>{dateLong}</span></div><div className="weather-wrap"><button className="weather-pill" onClick={() => setLocationOpen(!locationOpen)} aria-expanded={locationOpen} aria-label="Väder och platsinställningar">{weatherBusy ? <span className="weather-spinner"/> : <Icon name={weather && weather.code <= 3 ? 'sun' : 'cloud'} size={18}/>}<span>{weather ? `${weather.temperature}°` : 'Väder'} <small>{weatherBusy ? 'Hämtar…' : weather?.location ?? 'Ange plats'}</small></span></button>{locationOpen && <div className="location-popover"><div className="location-popover-title"><Icon name="pin" size={16}/><b>Väder och plats</b></div><p>{weatherError || locationHint || (weather ? `Väder för ${weather.location}.` : 'Använd din plats eller välj en ort för lokalt väder.')}</p>{weather && <div className="weather-detail">{weatherDescription(weather.code)} <strong>{weather.temperature}°C</strong></div>}<button className="location-button" onClick={useDeviceLocation} disabled={locationBusy}><Icon name="pin" size={15}/>{locationBusy ? 'Hämtar plats…' : 'Använd min plats'}</button><form onSubmit={event => { event.preventDefault(); void findCityWeather(locationDraft) }}><label htmlFor="location-input">Eller ange ort</label><div className="location-form"><input id="location-input" value={locationDraft} onChange={event => setLocationDraft(event.target.value)} placeholder="Sök efter en ort"/><button type="submit" disabled={locationBusy || !locationDraft.trim()} aria-label="Sök ort"><Icon name="arrow" size={16}/></button></div></form></div>}</div><div className="avatar profile-avatar top-profile">D</div></div></header>
+      <div className="content-wrap">
+        <section className="welcome-row"><div><div className="eyebrow">{dateLong.toLocaleUpperCase('sv-SE')} <span className="eyebrow-dot">·</span> FAMILJEN LINDBERG</div><h1>God morgon <span className="wave">✳</span></h1><p>Här är familjens planer för dagen.</p></div><button className="button button-dark" onClick={() => setNewItem(true)}><Icon name="plus" size={18}/> Lägg till på dagen</button></section>
+        <section className="summary-grid" aria-label="Familjens översikt"><article className="summary-card"><div className="summary-top"><span className="summary-icon icon-blue"><Icon name="calendar"/></span><span className="summary-kicker">IDAG</span></div><strong className="summary-number">3 <small>händelser</small></strong><div className="summary-footer">Familjens dag, samlad <span className="mini-avatars"><i className="av-blue">E</i><i className="av-cyan">M</i></span></div></article><article className="summary-card"><div className="summary-top"><span className="summary-icon icon-cyan"><Icon name="check"/></span><span className="summary-kicker">TILLSAMMANS</span></div><strong className="summary-number">{tasks.filter(task => task.done).length} <small>av {tasks.length} uppgifter</small></strong><div className="progress-track"><span style={{ width: `${tasks.filter(task => task.done).length / tasks.length * 100}%` }}/></div><div className="summary-footer">Små saker, gjorda tillsammans</div></article><article className="summary-card grocery-card"><div className="summary-top"><span className="summary-icon icon-indigo"><Icon name="basket"/></span><span className="summary-kicker">INKÖP</span></div><strong className="summary-number">4 <small>varor</small></strong><div className="summary-footer">Nästa handling <b>Idag, 17:30</b><span className="summary-arrow"><Icon name="arrow" size={16}/></span></div></article></section>
+
+        <section className="dashboard-grid"><div className="panel agenda-panel"><div className="panel-heading"><div><div className="panel-overline">DAGENS PLAN</div><h2>Dagens agenda</h2></div><button className="text-action" onClick={() => setActive('Kalender')}>Hela kalendern <Icon name="arrow" size={15}/></button></div><div className="agenda-date"><span className="date-square"><b>{weekdayShort}</b><strong>{dayNumber}</strong></span><span><b>{dayName.charAt(0).toUpperCase() + dayName.slice(1)}</b><small>{dateShort} · Idag</small></span><span className="agenda-weather">{weather && <><Icon name={weather.code <= 3 ? 'sun' : 'cloud'} size={16}/> {weather.temperature}°</>}</span></div><div className="event-list">{events.map(event => <div className="event-row" key={event.title}><time>{event.time}</time><span className={`event-marker ${event.color}`}/><div className={`event-icon ${event.color}`}>{event.icon}</div><div className="event-info"><b>{event.title}</b><small>{event.person === 'Du' ? 'Du' : `${event.person} · Familjen`}</small></div><button aria-label={`Fler alternativ för ${event.title}`} className="icon-button event-more"><Icon name="more" size={18}/></button></div>)}</div><button className="agenda-add" onClick={() => setActive('Kalender')}><Icon name="plus" size={16}/> Lägg till händelse</button></div>
+
+        <div className="right-column"><div className="panel tasks-panel"><div className="panel-heading"><div><div className="panel-overline">SMÅ SAKER, GJORDA</div><h2>Familjeuppgifter <span className="heading-count">{tasks.filter(task => !task.done).length}</span></h2></div><button className="icon-button" aria-label="Fler alternativ för uppgifter"><Icon name="more"/></button></div><div className="task-list">{tasks.map(task => <label key={task.id} className={`task-row ${task.done ? 'task-done' : ''}`}><input type="checkbox" checked={task.done} onChange={() => setTasks(tasks.map(item => item.id === task.id ? { ...item, done: !item.done } : item))}/><span className="custom-check"><Icon name="check" size={13}/></span><span className="task-copy"><b>{task.title}</b><small>{task.meta}</small></span><span className={`avatar task-avatar av-${task.tone}`}>{task.initials}</span></label>)}</div><button className="add-task" onClick={() => setNewItem(true)}><Icon name="plus" size={16}/> Lägg till uppgift</button></div>
+          <div className="quote-card"><div className="quote-art"><span className="sun-disc"/><span className="hill hill-one"/><span className="hill hill-two"/><span className="hill hill-three"/></div><div className="quote-copy"><span className="quote-label"><Icon name="sparkle" size={14}/> EN LITEN PÅMINNELSE</span><p>”Det bästa med minnen är att skapa dem.”</p><small>Ge plats åt något fint idag.</small></div></div>
+        </div></section>
+        <footer className="page-footer"><span>För vardagens små ögonblick.</span><span>FamilyHub <b>·</b> Familjen Lindberg</span></footer>
+      </div>
+    </main>
+    <nav className="mobile-nav" aria-label="Mobilmeny">{navItems.slice(0, 4).map(item => <button key={item.label} onClick={() => setActive(item.label)} className={active === item.label ? 'mobile-active' : ''}><Icon name={item.icon} size={20}/><span>{item.label}</span></button>)}</nav>
+    {newItem && <div className="modal-backdrop" onClick={() => setNewItem(false)}><form className="quick-modal" onSubmit={event => { event.preventDefault(); addTask() }} onClick={event => event.stopPropagation()}><button type="button" className="modal-close" onClick={() => setNewItem(false)}>×</button><span className="panel-overline">ALLA HJÄLPS ÅT</span><h2>Lägg till en uppgift</h2><p>Samla familjen kring allt som behöver göras.</p><input autoFocus value={draft} onChange={event => setDraft(event.target.value)} placeholder="Vad behöver göras?"/><button className="button button-dark" type="submit"><Icon name="plus" size={17}/> Lägg till uppgift</button></form></div>}
+  </div>
+}

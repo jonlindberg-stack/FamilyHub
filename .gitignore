@@ -1,0 +1,29 @@
+# Dependencies and build output
+node_modules/
+dist/
+
+# Environment variables and local configuration
+.env
+.env.*
+!.env.example
+*.local
+local.settings.json
+
+# Credentials, private keys, and secret files
+.aws/
+.ssh/
+credentials.json
+credentials.*.json
+secrets.json
+secrets.*.json
+*.secret
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+
+# Logs and operating system files
+*.log
+.DS_Store
+Thumbs.db
