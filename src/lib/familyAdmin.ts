@@ -1,4 +1,5 @@
 import { supabase } from './supabase'
+import type { ChildBirthSelection } from './childAge'
 
 export type HouseholdRole = 'admin' | 'member' | 'child'
 
@@ -8,6 +9,8 @@ export type HouseholdMember = {
   role: HouseholdRole
   user_id: string | null
   created_at: string
+  birth_month: number | null
+  birth_year: number | null
 }
 
 export type InvitationSummary = {
@@ -21,7 +24,7 @@ export type InvitationSummary = {
 
 export async function loadFamilyManagement(familyId: string, isAdmin: boolean) {
   const membersResult = await supabase.from('family_members')
-    .select('id, display_name, role, user_id, created_at')
+    .select('id, display_name, role, user_id, created_at, birth_month, birth_year')
     .eq('family_id', familyId)
     .order('created_at', { ascending: true })
   if (membersResult.error) throw membersResult.error
@@ -38,20 +41,24 @@ export async function loadFamilyManagement(familyId: string, isAdmin: boolean) {
   }
 }
 
-export async function createHouseholdMember(familyId: string, displayName: string, role: 'member' | 'child') {
+export async function createHouseholdMember(familyId: string, displayName: string, role: 'member' | 'child', birth: ChildBirthSelection = { birthMonth: null, birthYear: null }) {
   const { error } = await supabase.rpc('create_household_member', {
     p_family_id: familyId,
     p_display_name: displayName,
     p_role: role,
+    p_birth_month: birth.birthMonth,
+    p_birth_year: birth.birthYear,
   })
   if (error) throw error
 }
 
-export async function updateHouseholdMember(memberId: string, displayName: string, role: HouseholdRole) {
+export async function updateHouseholdMember(memberId: string, displayName: string, role: HouseholdRole, birth: ChildBirthSelection) {
   const { error } = await supabase.rpc('update_household_member', {
     p_member_id: memberId,
     p_display_name: displayName,
     p_role: role,
+    p_birth_month: birth.birthMonth,
+    p_birth_year: birth.birthYear,
   })
   if (error) throw error
 }
