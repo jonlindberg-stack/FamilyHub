@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { AuthScreen } from './features/auth/AuthScreen'
 import { FamilyOnboarding } from './features/auth/FamilyOnboarding'
@@ -10,6 +10,8 @@ import { classifyInvitationAcceptError } from './lib/invitationAcceptError'
 import { acceptInvitation, acceptInvitationById, previewInvitation, type InvitationPreview } from './lib/invitations'
 import { captureInvitationFromUrl, clearInvitationFromUrl, extractInvitationId, extractInvitedEmail, extractInvitationToken, invitationAuthReturnUrl } from './lib/invitationUrl'
 import { supabase } from './lib/supabase'
+import { shoppingList } from './lib/shoppingListApi'
+import { GROCERY_LIST_SYNC_EVENT, subscribeToFamilyGroceryList, subscribeToGroceryList } from './lib/groceryListRealtime'
 
 type IconName = 'home' | 'calendar' | 'check' | 'basket' | 'book' | 'settings' | 'plus' | 'arrow' | 'sun' | 'cloud' | 'clock' | 'more' | 'sparkle' | 'pin' | 'logout'
 
@@ -88,6 +90,8 @@ export default function App() {
   const [familyBusy, setFamilyBusy] = useState(false)
   const [familyError, setFamilyError] = useState('')
   const [activeFamilyId, setActiveFamilyId] = useState('')
+  const [pendingItemCount, setPendingItemCount] = useState<{ familyId: string; count: number } | null>(null)
+  const [realtimeList, setRealtimeList] = useState<{ familyId: string; listId: string | null } | null>(null)
   const [invitationId, setInvitationId] = useState<string | null>(null)
   const [invitedEmail, setInvitedEmail] = useState<string | null>(null)
   const [invitationToken, setInvitationToken] = useState<string | null>(null)
@@ -99,6 +103,23 @@ export default function App() {
   const [invitationRetryCount, setInvitationRetryCount] = useState(0)
   const [invitationLinkOpened, setInvitationLinkOpened] = useState(false)
   const autoAcceptingInvitationId = useRef<string | null>(null)
+  const pendingCountRevision = useRef(0)
+  const resolvedFamilyId = account?.families.some(family => family.id === activeFamilyId)
+    ? activeFamilyId
+    : account?.families[0]?.id ?? ''
+  const resolvedFamilyIdRef = useRef(resolvedFamilyId)
+  resolvedFamilyIdRef.current = resolvedFamilyId
+
+  const reportPendingCount = useCallback((familyId: string, count: number | null) => {
+    if (familyId !== resolvedFamilyIdRef.current) return
+    pendingCountRevision.current += 1
+    setPendingItemCount(count === null ? null : { familyId, count })
+  }, [])
+
+  const reportListReady = useCallback((familyId: string, listId: string) => {
+    if (familyId !== resolvedFamilyIdRef.current) return
+    setRealtimeList(current => current?.familyId === familyId && current.listId === listId ? current : { familyId, listId })
+  }, [])
 
   useEffect(() => {
     const captured = captureInvitationFromUrl(window.location.href)
@@ -203,6 +224,118 @@ export default function App() {
     if (!account?.families.length) { setActiveFamilyId(''); return }
     if (!account.families.some(family => family.id === activeFamilyId)) setActiveFamilyId(account.families[0].id)
   }, [account?.families, activeFamilyId])
+
+  useEffect(() => {
+    let activeEffect = true
+    const requestRevision = ++pendingCountRevision.current
+    setPendingItemCount(null)
+    setRealtimeList(null)
+    if (!session?.user.id || !resolvedFamilyId) return () => { activeEffect = false }
+
+    void shoppingList.getRealtimeListInfo(resolvedFamilyId).then(info => {
+      if (!activeEffect || pendingCountRevision.current !== requestRevision) return
+      setRealtimeList({ familyId: resolvedFamilyId, listId: info.listId })
+      if (info.listId) reportListReady(resolvedFamilyId, info.listId)
+      reportPendingCount(resolvedFamilyId, info.pendingCount)
+    }).catch(() => {
+      if (activeEffect && pendingCountRevision.current === requestRevision) reportPendingCount(resolvedFamilyId, null)
+    })
+
+    return () => { activeEffect = false }
+  }, [resolvedFamilyId, session?.user.id, reportListReady, reportPendingCount])
+
+  useEffect(() => {
+    if (!session?.user.id || !resolvedFamilyId || realtimeList?.familyId !== resolvedFamilyId) return
+    const familyId = resolvedFamilyId
+    const { listId } = realtimeList
+    let activeEffect = true
+    if (!listId) {
+      let connected = false
+      const discoverList = () => {
+        void shoppingList.getRealtimeListInfo(familyId).then(info => {
+          if (!activeEffect || !info.listId) return
+          setRealtimeList({ familyId, listId: info.listId })
+          reportListReady(familyId, info.listId)
+          reportPendingCount(familyId, info.pendingCount)
+        }).catch(() => {
+          if (activeEffect) reportPendingCount(familyId, null)
+        })
+      }
+      const unsubscribe = subscribeToFamilyGroceryList(supabase, familyId, discoverList, status => {
+        if (!activeEffect) return
+        if (status === 'SUBSCRIBED') {
+          connected = true
+          discoverList()
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+          connected = false
+          reportPendingCount(familyId, null)
+        }
+      })
+      const handleVisibility = () => {
+        if (document.visibilityState === 'visible' && connected) discoverList()
+      }
+      document.addEventListener('visibilitychange', handleVisibility)
+      return () => {
+        activeEffect = false
+        document.removeEventListener('visibilitychange', handleVisibility)
+        unsubscribe()
+      }
+    }
+    let connected = false
+    let countTimer: ReturnType<typeof setTimeout> | null = null
+    let countRequest = 0
+
+    const dispatchReconcile = () => {
+      window.dispatchEvent(new CustomEvent(GROCERY_LIST_SYNC_EVENT, {
+        detail: { familyId: resolvedFamilyId, listId, reconcile: true },
+      }))
+    }
+    const refreshCount = () => {
+      if (countTimer) clearTimeout(countTimer)
+      const request = ++countRequest
+      countTimer = setTimeout(() => {
+        countTimer = null
+        const revision = pendingCountRevision.current
+        void shoppingList.getPendingCountForList(listId).then(count => {
+          if (activeEffect && request === countRequest && revision === pendingCountRevision.current) reportPendingCount(resolvedFamilyId, count)
+        }).catch(() => {
+          if (activeEffect && request === countRequest && revision === pendingCountRevision.current) reportPendingCount(resolvedFamilyId, null)
+        })
+      }, 80)
+    }
+    const unsubscribe = subscribeToGroceryList(supabase, listId, change => {
+      if (!activeEffect) return
+      window.dispatchEvent(new CustomEvent(GROCERY_LIST_SYNC_EVENT, {
+        detail: { familyId: resolvedFamilyId, listId, change },
+      }))
+      refreshCount()
+    }, status => {
+      if (!activeEffect) return
+      if (status === 'SUBSCRIBED') {
+        connected = true
+        dispatchReconcile()
+        refreshCount()
+      } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+        countRequest += 1
+        reportPendingCount(resolvedFamilyId, null)
+      }
+    })
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible' && connected) {
+        dispatchReconcile()
+        refreshCount()
+      }
+    }
+    document.addEventListener('visibilitychange', handleVisibility)
+
+    return () => {
+      activeEffect = false
+      if (countTimer) clearTimeout(countTimer)
+      document.removeEventListener('visibilitychange', handleVisibility)
+      unsubscribe()
+    }
+  }, [resolvedFamilyId, realtimeList, session?.user.id, reportListReady, reportPendingCount])
 
   useEffect(() => {
     if (!session || !account?.families.length) return
@@ -382,19 +515,20 @@ export default function App() {
   const weekdayShort = dateParts.find(part => part.type === 'weekday')?.value.replace('.', '').toUpperCase() ?? ''
   const dayNumber = dateParts.find(part => part.type === 'day')?.value ?? ''
   const greetingName = account.profile.display_name.trim().split(/\s+/)[0]
+  const visiblePendingItemCount = pendingItemCount?.familyId === activeFamily.id ? pendingItemCount.count : null
 
   return <div className="app-shell">
     <aside className="sidebar">
       <a className="brand" href="#home" aria-label="FamilyHub, startsida"><span className="brand-mark"><span/><span/><span/><span/></span><span>family<span className="brand-light">hub</span></span></a>
       <div className="workspace-label">ERT HEM</div>
-      <nav className="nav-list" aria-label="Huvudmeny">{navItems.map(item => <button key={item.label} className={`nav-item ${active === item.label ? 'selected' : ''}`} onClick={() => setActive(item.label)}><Icon name={item.icon}/><span>{item.label}</span>{item.label === 'Inköpslista' && <span className="nav-count">4</span>}</button>)}</nav>
+      <nav className="nav-list" aria-label="Huvudmeny">{navItems.map(item => <button key={item.label} className={`nav-item ${active === item.label ? 'selected' : ''}`} onClick={() => setActive(item.label)}><Icon name={item.icon}/><span>{item.label}</span>{item.label === 'Inköpslista' && visiblePendingItemCount !== null && visiblePendingItemCount > 0 && <span className="nav-count">{visiblePendingItemCount}</span>}</button>)}</nav>
       <div className="sidebar-bottom"><button className={`nav-item ${isFamilyManagement ? 'selected' : ''}`} onClick={() => setActive('Familj')}><Icon name="settings"/><span>Familjemedlemmar</span></button><div className="profile-row"><div className="avatar profile-avatar">{profileInitial}</div><div><strong>{account.profile.display_name}</strong><small>{activeFamily.role === 'admin' ? 'Familjeadmin' : activeFamily.role === 'child' ? 'Barn' : 'Familjemedlem'}</small></div><button aria-label="Logga ut" title="Logga ut" onClick={signOut} className="icon-button"><Icon name="logout" size={17}/></button></div></div>
     </aside>
 
     <main className="main-area">
       <header className="topbar"><div className="mobile-brand"><span className="brand-mark"><span/><span/><span/><span/></span> family<span className="brand-light">hub</span></div><div className="breadcrumb">{activeFamily.name} <span>/</span> <b>{active}</b></div><div className="top-actions"><div className="today-pill"><Icon name="calendar" size={16}/> <span>{dateLong}</span></div><div className="weather-wrap"><button className="weather-pill" onClick={() => setLocationOpen(!locationOpen)} aria-expanded={locationOpen} aria-label="Väder och platsinställningar">{weatherBusy ? <span className="weather-spinner"/> : <Icon name={weather && weather.code <= 3 ? 'sun' : 'cloud'} size={18}/>}<span>{weather ? `${weather.temperature}°` : 'Väder'} <small>{weatherBusy ? 'Hämtar…' : weather?.location ?? 'Ange plats'}</small></span></button>{locationOpen && <div className="location-popover"><div className="location-popover-title"><Icon name="pin" size={16}/><b>Väder och plats</b></div><p>{weatherError || locationHint || (weather ? `Väder för ${weather.location}.` : 'Använd din plats eller välj en ort för lokalt väder.')}</p>{weather && <div className="weather-detail">{weatherDescription(weather.code)} <strong>{weather.temperature}°C</strong></div>}<button className="location-button" onClick={useDeviceLocation} disabled={locationBusy}><Icon name="pin" size={15}/>{locationBusy ? 'Hämtar plats…' : 'Använd min plats'}</button><form onSubmit={event => { event.preventDefault(); void findCityWeather(locationDraft) }}><label htmlFor="location-input">Eller ange ort</label><div className="location-form"><input id="location-input" value={locationDraft} onChange={event => setLocationDraft(event.target.value)} placeholder="Sök efter en ort"/><button type="submit" disabled={locationBusy || !locationDraft.trim()} aria-label="Sök ort"><Icon name="arrow" size={16}/></button></div></form></div>}</div><div className="avatar profile-avatar top-profile">{profileInitial}</div><button className="icon-button top-logout" aria-label="Logga ut" title="Logga ut" onClick={signOut}><Icon name="logout" size={17}/></button></div></header>
       {authError && <div className="session-alert" role="alert">{authError}<button onClick={() => setAuthError('')} aria-label="Stäng meddelande">×</button></div>}
-      {isFamilyManagement ? <FamilyManagement familyId={activeFamily.id} familyName={activeFamily.name} currentUserId={session.user.id} isAdmin={activeFamily.role === 'admin'} onUseInvitation={useInvitation}/> : active === 'Inköpslista' ? <ShoppingList key={activeFamily.id} familyId={activeFamily.id} familyName={activeFamily.name} userId={session.user.id}/> : <div className="content-wrap">
+      {isFamilyManagement ? <FamilyManagement familyId={activeFamily.id} familyName={activeFamily.name} currentUserId={session.user.id} isAdmin={activeFamily.role === 'admin'} onUseInvitation={useInvitation}/> : active === 'Inköpslista' ? <ShoppingList key={activeFamily.id} familyId={activeFamily.id} familyName={activeFamily.name} userId={session.user.id} onPendingCountChange={reportPendingCount} onListReady={reportListReady}/> : <div className="content-wrap">
         <section className="welcome-row"><div><div className="eyebrow">{dateLong.toLocaleUpperCase('sv-SE')} <span className="eyebrow-dot">·</span> {activeFamily.name.toLocaleUpperCase('sv-SE')}</div><h1>God morgon, {greetingName} <span className="wave">✳</span></h1><p>Här är familjens planer för dagen.</p></div><button className="button button-dark" onClick={() => setNewItem(true)}><Icon name="plus" size={18}/> Lägg till på dagen</button></section>
         <section className="summary-grid" aria-label="Familjens översikt"><article className="summary-card"><div className="summary-top"><span className="summary-icon icon-blue"><Icon name="calendar"/></span><span className="summary-kicker">IDAG</span></div><strong className="summary-number">3 <small>händelser</small></strong><div className="summary-footer">Familjens dag, samlad</div></article><article className="summary-card"><div className="summary-top"><span className="summary-icon icon-cyan"><Icon name="check"/></span><span className="summary-kicker">TILLSAMMANS</span></div><strong className="summary-number">{tasks.filter(task => task.done).length} <small>av {tasks.length} uppgifter</small></strong><div className="progress-track"><span style={{ width: `${tasks.filter(task => task.done).length / tasks.length * 100}%` }}/></div><div className="summary-footer">Små saker, gjorda tillsammans</div></article><button className="summary-card grocery-card grocery-link" onClick={() => setActive('Inköpslista')}><div className="summary-top"><span className="summary-icon icon-indigo"><Icon name="basket"/></span><span className="summary-kicker">INKÖP</span></div><strong className="summary-number">Öppna <small>inköpslistan</small></strong><div className="summary-footer">Familjens gemensamma lista<span className="summary-arrow"><Icon name="arrow" size={16}/></span></div></button></section>
 

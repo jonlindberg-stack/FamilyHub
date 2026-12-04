@@ -36,9 +36,9 @@ export type Database = {
         { id?: string; family_id?: string; name?: string; created_at?: string }
       >
       grocery_items: TableShape<
-        { id: string; list_id: string; name: string; quantity: string | null; is_completed: boolean; added_by: string | null; created_at: string },
-        { id?: string; list_id: string; name: string; quantity?: string | null; is_completed?: boolean; added_by?: string | null; created_at?: string },
-        { id?: string; list_id?: string; name?: string; quantity?: string | null; is_completed?: boolean; added_by?: string | null; created_at?: string }
+        { id: string; list_id: string; name: string; quantity: string | null; is_completed: boolean; added_by: string | null; created_at: string; deleted_at: string | null },
+        { id?: string; list_id: string; name: string; quantity?: string | null; is_completed?: boolean; added_by?: string | null; created_at?: string; deleted_at?: string | null },
+        { id?: string; list_id?: string; name?: string; quantity?: string | null; is_completed?: boolean; added_by?: string | null; created_at?: string; deleted_at?: string | null }
       >
       grocery_item_history: TableShape<
         { id: string; family_id: string; grocery_item_id: string | null; event_type: 'added' | 'purchased'; product_name: string; quantity: string | null; occurred_at: string },

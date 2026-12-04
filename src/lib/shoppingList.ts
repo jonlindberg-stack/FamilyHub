@@ -1,7 +1,7 @@
 import { normalizeGroceryItemKey } from './groceryCatalog.ts'
 
 export type ShoppingList = { id: string; family_id: string; name: string; created_at: string }
-export type ShoppingItem = { id: string; list_id: string; name: string; quantity: string | null; is_completed: boolean; added_by: string | null; created_at: string }
+export type ShoppingItem = { id: string; list_id: string; name: string; quantity: string | null; is_completed: boolean; added_by: string | null; created_at: string; deleted_at: string | null }
 export type ShoppingMember = { user_id: string | null; display_name: string }
 export type ShoppingHistory = { id: string; family_id: string; grocery_item_id: string | null; event_type: 'added' | 'purchased'; product_name: string; quantity: string | null; occurred_at: string }
 export type ShoppingSnapshot = { list: ShoppingList; items: ShoppingItem[]; members: ShoppingMember[]; history: ShoppingHistory[] }
@@ -14,13 +14,14 @@ export function splitShoppingItems(items: ShoppingItem[]): { pending: ShoppingIt
 
 export interface ShoppingListGateway {
   findFamilyList(familyId: string): Promise<{ data: ShoppingList | null; error: unknown | null }>
+  countPendingItems(listId: string): Promise<{ count: number | null; error: unknown | null }>
   createFamilyList(familyId: string): Promise<{ data: ShoppingList | null; error: unknown | null }>
   listItems(listId: string): Promise<{ data: ShoppingItem[] | null; error: unknown | null }>
   listMembers(familyId: string): Promise<{ data: ShoppingMember[] | null; error: unknown | null }>
   listHistory(familyId: string): Promise<{ data: ShoppingHistory[] | null; error: unknown | null }>
   addItem(listId: string, item: ShoppingItemDraft): Promise<{ data: ShoppingItem | null; error: unknown | null }>
   updateItem(itemId: string, changes: Partial<Pick<ShoppingItem, 'quantity' | 'is_completed'>>): Promise<{ error: unknown | null }>
-  deleteItem(itemId: string): Promise<{ error: unknown | null }>
+  softDeleteItem(itemId: string): Promise<{ error: unknown | null }>
 }
 
 function throwOnError(error: unknown | null): void {
@@ -60,6 +61,39 @@ export function createShoppingListService(gateway: ShoppingListGateway) {
   }
 
   return {
+    async getRealtimeListInfo(familyId: string): Promise<{ listId: string | null; pendingCount: number }> {
+      const result = await gateway.findFamilyList(familyId)
+      throwOnError(result.error)
+      if (!result.data) return { listId: null, pendingCount: 0 }
+      const list = result.data
+      const count = await gateway.countPendingItems(list.id)
+      throwOnError(count.error)
+      return { listId: list.id, pendingCount: count.count ?? 0 }
+    },
+    async getPendingCount(familyId: string): Promise<number> {
+      const listResult = await gateway.findFamilyList(familyId)
+      throwOnError(listResult.error)
+      if (!listResult.data) return 0
+
+      const countResult = await gateway.countPendingItems(listResult.data.id)
+      throwOnError(countResult.error)
+      return countResult.count ?? 0
+    },
+    async getPendingCountForList(listId: string): Promise<number> {
+      const countResult = await gateway.countPendingItems(listId)
+      throwOnError(countResult.error)
+      return countResult.count ?? 0
+    },
+    async getItems(listId: string): Promise<ShoppingItem[]> {
+      const result = await gateway.listItems(listId)
+      throwOnError(result.error)
+      return result.data ?? []
+    },
+    async getHistory(familyId: string): Promise<ShoppingHistory[]> {
+      const result = await gateway.listHistory(familyId)
+      throwOnError(result.error)
+      return result.data ?? []
+    },
     async load(familyId: string): Promise<ShoppingSnapshot> {
       const list = await getOrCreateList(familyId)
       const [itemsResult, membersResult, historyResult] = await Promise.all([
@@ -103,7 +137,7 @@ export function createShoppingListService(gateway: ShoppingListGateway) {
       throwOnError(result.error)
     },
     async remove(itemId: string): Promise<void> {
-      const result = await gateway.deleteItem(itemId)
+      const result = await gateway.softDeleteItem(itemId)
       throwOnError(result.error)
     },
   }

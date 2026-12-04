@@ -6,12 +6,20 @@ const gateway = {
     const { data, error } = await supabase.from('grocery_lists').select('*').eq('family_id', familyId).maybeSingle()
     return { data: data as ShoppingList | null, error }
   },
+  async countPendingItems(listId: string) {
+    const { count, error } = await supabase.from('grocery_items')
+      .select('id', { count: 'exact', head: true })
+      .eq('list_id', listId)
+      .eq('is_completed', false)
+      .is('deleted_at', null)
+    return { count, error }
+  },
   async createFamilyList(familyId: string) {
     const { data, error } = await supabase.from('grocery_lists').insert({ family_id: familyId, name: 'Inköpslista' }).select('*').single()
     return { data: data as ShoppingList | null, error }
   },
   async listItems(listId: string) {
-    const { data, error } = await supabase.from('grocery_items').select('*').eq('list_id', listId).order('created_at', { ascending: true })
+    const { data, error } = await supabase.from('grocery_items').select('*').eq('list_id', listId).is('deleted_at', null).order('created_at', { ascending: true })
     return { data: data as ShoppingItem[] | null, error }
   },
   async listMembers(familyId: string) {
@@ -49,8 +57,8 @@ const gateway = {
     const { error } = await supabase.from('grocery_items').update(changes).eq('id', itemId)
     return { error }
   },
-  async deleteItem(itemId: string) {
-    const { error } = await supabase.from('grocery_items').delete().eq('id', itemId)
+  async softDeleteItem(itemId: string) {
+    const { error } = await supabase.from('grocery_items').update({ deleted_at: new Date().toISOString() }).eq('id', itemId)
     return { error }
   },
 }

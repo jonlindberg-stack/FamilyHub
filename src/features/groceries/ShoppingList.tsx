@@ -4,11 +4,13 @@ import { findExistingGroceryItem, getExistingListProductDisposition, splitShoppi
 import { getGroceryQuickPicks, getGrocerySuggestions, makeCustomGroceryProduct, resolveEnterProduct, type GrocerySuggestion } from '../../lib/grocerySuggestions'
 import { calculateGroceryPurchaseForecasts, type GroceryPurchaseForecast } from '../../lib/groceryPurchaseForecast'
 import { formatPurchaseIntervalLabel, groceryForecastAddLabel, purchaseForecastStatusLabel } from '../../lib/groceryText'
+import { GROCERY_LIST_SYNC_EVENT, type GroceryListSyncNotice } from '../../lib/groceryListRealtime'
 
-type Props = { familyId: string; familyName: string; userId: string }
+type Props = { familyId: string; familyName: string; userId: string; onPendingCountChange: (familyId: string, count: number | null) => void; onListReady: (familyId: string, listId: string) => void }
 
-export function ShoppingList({ familyId, familyName, userId }: Props) {
+export function ShoppingList({ familyId, familyName, userId, onPendingCountChange, onListReady }: Props) {
   const [snapshot, setSnapshot] = useState<ShoppingSnapshot | null>(null)
+  const snapshotRef = useRef<ShoppingSnapshot | null>(null)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -22,22 +24,99 @@ export function ShoppingList({ familyId, familyName, userId }: Props) {
   const quantitySaving = useRef(false)
   const nameInput = useRef<HTMLInputElement>(null)
 
+  function commitSnapshot(next: ShoppingSnapshot | null) {
+    snapshotRef.current = next
+    setSnapshot(next)
+    if (next) {
+      onListReady(familyId, next.list.id)
+      onPendingCountChange(familyId, splitShoppingItems(next.items).pending.length)
+    } else {
+      onPendingCountChange(familyId, null)
+    }
+  }
+
   async function refresh(showLoading = true) {
     if (showLoading) setLoading(true)
     setError('')
-    try { setSnapshot(await shoppingList.load(familyId)) }
-    catch { setError('Inköpslistan kunde inte hämtas. Kontrollera anslutningen och försök igen.') }
+    try {
+      const data = await shoppingList.load(familyId)
+      commitSnapshot(data)
+    } catch {
+      onPendingCountChange(familyId, null)
+      setError('Inköpslistan kunde inte hämtas. Kontrollera anslutningen och försök igen.')
+    }
     finally { setLoading(false) }
   }
 
   useEffect(() => {
     let active = true
-    setLoading(true); setError(''); setSnapshot(null)
-    void shoppingList.load(familyId).then(data => { if (active) setSnapshot(data) }).catch(() => {
-      if (active) setError('Inköpslistan kunde inte hämtas. Kontrollera anslutningen och försök igen.')
+    setLoading(true); setError(''); commitSnapshot(null)
+    void shoppingList.load(familyId).then(data => {
+      if (active) {
+        commitSnapshot(data)
+      }
+    }).catch(() => {
+      if (active) {
+        onPendingCountChange(familyId, null)
+        setError('Inköpslistan kunde inte hämtas. Kontrollera anslutningen och försök igen.')
+      }
     }).finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [familyId])
+  }, [familyId, onPendingCountChange, onListReady])
+
+  useEffect(() => {
+    async function reconcile(listId: string, refreshHistory: boolean) {
+      try {
+        const [items, history] = await Promise.all([
+          shoppingList.getItems(listId),
+          refreshHistory ? shoppingList.getHistory(familyId) : Promise.resolve(null),
+        ])
+        const current = snapshotRef.current
+        if (!current || current.list.id !== listId) return
+        commitSnapshot({ ...current, items, ...(history ? { history } : {}) })
+        setError('')
+      } catch {
+        onPendingCountChange(familyId, null)
+        setError('Inköpslistan kunde inte synkas. Kontrollerar igen när anslutningen återställs.')
+      }
+    }
+
+    function handleSync(event: Event) {
+      const notice = (event as CustomEvent<GroceryListSyncNotice>).detail
+      if (notice.familyId !== familyId || snapshotRef.current?.list.id !== notice.listId) return
+      if (notice.reconcile) {
+        void reconcile(notice.listId, true)
+        return
+      }
+
+      const change = notice.change
+      if (!change) return
+      const current = snapshotRef.current
+      if (!current || current.list.id !== notice.listId) return
+      const previousItem = current.items.find(item => item.id === change.item.id)
+      const refreshHistory = change.refreshHistory || (
+        change.eventType === 'UPDATE' && previousItem?.is_completed === false && change.item.is_completed
+      )
+      const items = change.item.deleted_at
+        ? current.items.filter(item => item.id !== change.item.id)
+        : current.items.some(item => item.id === change.item.id)
+          ? current.items.map(item => item.id === change.item.id ? change.item : item)
+          : [...current.items, change.item].sort((a, b) => a.created_at.localeCompare(b.created_at))
+      commitSnapshot({ ...current, items })
+      if (refreshHistory) {
+        void shoppingList.getHistory(familyId).then(history => {
+          const latest = snapshotRef.current
+          if (latest?.list.id === notice.listId) commitSnapshot({ ...latest, history })
+        }).catch(() => {
+          onPendingCountChange(familyId, null)
+          setError('Köphistoriken kunde inte synkas ännu. Försök igen när anslutningen är tillbaka.')
+        })
+      }
+    }
+
+    window.addEventListener(GROCERY_LIST_SYNC_EVENT, handleSync)
+    return () => window.removeEventListener(GROCERY_LIST_SYNC_EVENT, handleSync)
+  }, [familyId, onPendingCountChange, onListReady])
 
   async function addProduct(product: GrocerySuggestion | ReturnType<typeof makeCustomGroceryProduct>) {
     if (!snapshot || !product || adding.current) return
