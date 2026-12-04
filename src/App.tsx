@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
+import { Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { AuthScreen } from './features/auth/AuthScreen'
 import { FamilyOnboarding } from './features/auth/FamilyOnboarding'
+import { LandingPage } from './features/landing/LandingPage'
+import { ThemeToggle } from './features/theme/ThemeToggle'
+import { InstallGuide } from './features/install/InstallGuide'
 import { FamilyManagement } from './features/family/FamilyManagement'
 import { ShoppingList } from './features/groceries/ShoppingList'
 import { InvitationJoin } from './features/family/InvitationJoin'
@@ -13,6 +17,12 @@ import { supabase } from './lib/supabase'
 import { shoppingList } from './lib/shoppingListApi'
 import { GROCERY_LIST_SYNC_EVENT, subscribeToFamilyGroceryList, subscribeToGroceryList } from './lib/groceryListRealtime'
 import { getDashboardGreetingForHour } from './lib/dashboardGreeting'
+import { getInstallPlatform, usePwaInstall } from './lib/pwaInstall'
+import { loadUserWeatherPreference, saveUserWeatherPreference } from './lib/weatherPreferencesApi'
+import { restoreSavedWeather, type SavedWeatherLocation } from './lib/weatherPreferences'
+import { reverseGeocodeWeatherPlace } from './lib/weatherLocation'
+import { appPathWithInvitation, authPathForMode, authPathForProtectedApp } from './lib/appRouting'
+import type { AuthRouteMode } from './lib/appRouting'
 
 type IconName = 'home' | 'calendar' | 'check' | 'basket' | 'book' | 'settings' | 'plus' | 'arrow' | 'sun' | 'cloud' | 'clock' | 'more' | 'sparkle' | 'pin' | 'logout'
 
@@ -43,7 +53,7 @@ const events: { time: string; title: string; color: string; icon: string }[] = [
 type DashboardTask = { id: number; title: string; meta: string; done: boolean }
 const initialTasks: DashboardTask[] = []
 
-type Weather = { temperature: number; code: number; location: string }
+type Weather = { temperature: number; code: number; location: string; userId: string }
 type Coordinates = { latitude: number; longitude: number }
 type GeocodeResult = { results?: { name: string; admin1?: string; country?: string; latitude: number; longitude: number }[] }
 type ForecastResult = { current: { temperature_2m: number; weather_code: number } }
@@ -53,20 +63,24 @@ const dayName = new Intl.DateTimeFormat('sv-SE', { weekday: 'long' }).format(new
 const dateLong = new Intl.DateTimeFormat('sv-SE', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date())
 const dateShort = new Intl.DateTimeFormat('sv-SE', { day: 'numeric', month: 'short' }).format(new Date())
 
-async function loadWeather(coords: Coordinates, location: string): Promise<Weather> {
+async function loadWeather(coords: Coordinates, location: string, userId: string): Promise<Weather> {
   const params = new URLSearchParams({ latitude: String(coords.latitude), longitude: String(coords.longitude), current: 'temperature_2m,weather_code', timezone: 'auto' })
   const response = await fetch(`https://api.open-meteo.com/v1/forecast?${params}`)
   if (!response.ok) throw new Error('Vädret kunde inte hämtas just nu.')
   const data = await response.json() as ForecastResult
-  return { temperature: Math.round(data.current.temperature_2m), code: data.current.weather_code, location }
+  return { temperature: Math.round(data.current.temperature_2m), code: data.current.weather_code, location, userId }
 }
 
 export default function App() {
+  const location = useLocation()
+  const navigate = useNavigate()
+  const pwaInstall = usePwaInstall()
   const [active, setActive] = useState('Översikt')
   const [tasks, setTasks] = useState(initialTasks)
   const [newItem, setNewItem] = useState(false)
   const [draft, setDraft] = useState('')
   const [weather, setWeather] = useState<Weather | null>(null)
+  const [weatherPreferenceLoadedUserId, setWeatherPreferenceLoadedUserId] = useState('')
   const [dashboardGreeting, setDashboardGreeting] = useState(() => getDashboardGreetingForHour(new Date().getHours()))
   const [weatherBusy, setWeatherBusy] = useState(false)
   const [weatherError, setWeatherError] = useState('')
@@ -346,20 +360,58 @@ export default function App() {
   }, [resolvedFamilyId, realtimeList, session?.user.id, reportListReady, reportPendingCount])
 
   useEffect(() => {
-    if (!session || !account?.families.length) return
-    const savedLocation = localStorage.getItem('familyhub-weather-city')
-    if (savedLocation) {
-      setLocationDraft(savedLocation)
-      void findCityWeather(savedLocation, false)
-    } else if (!('geolocation' in navigator)) {
-      setWeatherError('Platsinformation saknas i den här webbläsaren. Ange en ort manuellt.')
+    if (!session) {
+      setWeather(null)
+      setWeatherPreferenceLoadedUserId('')
+      setWeatherBusy(false)
+      setWeatherError('')
+      setLocationDraft('')
+      return
     }
-  }, [session?.user.id, account?.families.length])
+    const userId = session.user.id
+    let active = true
+    setWeather(null)
+    setLocationDraft('')
+    setLocationOpen(false)
+    setWeatherPreferenceLoadedUserId('')
+    setWeatherBusy(true)
+    setWeatherError('')
+    setLocationHint('')
+    void restoreSavedWeather(
+      userId,
+      loadUserWeatherPreference,
+      location => loadWeather(location, location.label, userId),
+      location => { if (active) setLocationDraft(location.label) },
+    ).then(result => {
+      if (!active) return
+      if (result) {
+        setLocationDraft(result.location.label)
+        setWeather(result.weather)
+      } else if (!('geolocation' in navigator)) {
+        setWeatherError('Platsinformation saknas i den här webbläsaren. Ange en ort manuellt.')
+      }
+    }).catch(error => {
+      if (active) {
+        setWeatherError(friendlyError(error, 'Den sparade väderplatsen kunde inte hämtas. Välj en ort och försök igen.'))
+        setLocationOpen(true)
+      }
+    }).finally(() => {
+      if (active) {
+        setWeatherBusy(false)
+        setWeatherPreferenceLoadedUserId(userId)
+      }
+    })
+    return () => { active = false }
+  }, [session?.user.id])
 
   async function signIn(email: string, password: string) {
     setAuthBusy(true); setAuthError(''); setAuthNotice('')
     try {
-      const { error } = await supabase.auth.signInWithPassword({ email, password })
+      const { data, error } = await supabase.auth.signInWithPassword({ email, password })
+      if (data.session) {
+        setSession(data.session)
+        navigate(appPathWithInvitation(invitationId, invitationToken), { replace: true })
+      }
       if (error) setAuthError(friendlyError(error, 'Det gick inte att logga in. Kontrollera uppgifterna och försök igen.'))
     } catch (error) {
       setAuthError(friendlyError(error, 'Kunde inte ansluta till FamilyHub. Försök igen.'))
@@ -374,9 +426,15 @@ export default function App() {
         password,
         options: {
           data: { display_name: displayName },
-          ...(invitationId ? { emailRedirectTo: invitationAuthReturnUrl(window.location.origin, window.location.pathname, invitationId) } : {}),
+          emailRedirectTo: invitationId
+            ? invitationAuthReturnUrl(window.location.origin, '/app', invitationId)
+            : new URL('/app', window.location.origin).toString(),
         },
       })
+      if (data.session) {
+        setSession(data.session)
+        navigate(appPathWithInvitation(invitationId, invitationToken), { replace: true })
+      }
       if (error) setAuthError(friendlyError(error, 'Det gick inte att skapa kontot. Kontrollera uppgifterna och försök igen.'))
       else if (data.session) setAuthNotice(invitationId ? 'Kontot är skapat. Vi ansluter dig till familjen…' : 'Kontot är skapat. Nu kan du sätta upp er familj.')
       else setAuthNotice(invitationId
@@ -456,23 +514,47 @@ export default function App() {
     setInvitationRetryCount(count => count + 1)
   }
 
-  if (authLoading) return <main className="screen-state"><span className="screen-spinner"/><p>Kontrollerar din inloggning…</p></main>
+  const authElement = (mode: AuthRouteMode) => <AuthScreen
+    mode={mode}
+    busy={authBusy}
+    error={authError || invitationError}
+    notice={authNotice}
+    invitation={invitationLinkOpened}
+    invitedEmail={invitedEmail}
+    onLogin={signIn}
+    onSignup={signUp}
+    onModeChange={nextMode => navigate(authPathForMode(nextMode, location.search, location.hash))}
+  />
+
+  if (authLoading) {
+    if (location.pathname === '/' && !invitationLinkOpened && !location.search && !location.hash) return <LandingPage />
+    return <main className="screen-state"><div className="screen-state-theme"><ThemeToggle/></div><span className="screen-spinner"/><p>Kontrollerar din inloggning…</p></main>
+  }
   if (invitationLinkOpened && !invitationId && !invitationToken && invitationError) return <InvitationJoin preview={null} loading={false} busy={false} error={invitationError} onAccept={() => undefined} onCancel={clearInvitation}/>
-  if (!session) return <AuthScreen busy={authBusy} error={authError || invitationError} notice={authNotice} invitation={invitationLinkOpened} invitedEmail={invitedEmail} onLogin={signIn} onSignup={signUp}/>
-  if (accountBusy) return <main className="screen-state"><span className="screen-spinner"/><p>Hämtar din familj…</p></main>
-  if (accountError || !account) return <main className="screen-state"><div className="state-card"><span className="panel-overline">FAMILYHUB</span><h1>Vi kunde inte läsa din profil</h1><p>{accountError || 'Något gick fel. Försök igen.'}</p><div className="state-actions"><button className="button button-dark" onClick={retryAccountLoad}>Försök igen</button><button className="text-action" onClick={signOut}>Logga ut</button></div></div></main>
+  if (!session) return <Routes>
+    <Route path="/" element={invitationLinkOpened ? <Navigate to={authPathForMode('signup', location.search, location.hash)} replace/> : <LandingPage/>}/>
+    <Route path="/login" element={invitationLinkOpened ? <Navigate to={authPathForMode('signup', location.search, location.hash)} replace/> : authElement('login')}/>
+    <Route path="/signup" element={authElement('signup')}/>
+    <Route path="/app" element={<Navigate to={authPathForProtectedApp(location.search, location.hash, invitationLinkOpened)} replace/>}/>
+    <Route path="*" element={<Navigate to="/" replace/>}/>
+  </Routes>
+  if (accountBusy) return <main className="screen-state"><div className="screen-state-theme"><ThemeToggle/></div><span className="screen-spinner"/><p>Hämtar din familj…</p></main>
+  if (accountError || !account) return <main className="screen-state"><div className="screen-state-theme"><ThemeToggle/></div><div className="state-card"><span className="panel-overline">FAMILYHUB</span><h1>Vi kunde inte läsa din profil</h1><p>{accountError || 'Något gick fel. Försök igen.'}</p><div className="state-actions"><button className="button button-dark" onClick={retryAccountLoad}>Försök igen</button><button className="text-action" onClick={signOut}>Logga ut</button></div></div></main>
   if (invitationId) return invitationBusy || !invitationError
-    ? <main className="screen-state"><span className="screen-spinner"/><p>Ansluter dig till familjen…</p></main>
-    : <main className="screen-state"><section className="state-card"><span className="panel-overline">FAMILYHUB · INBJUDAN</span><h1>Vi kunde inte ansluta dig</h1><p>{invitationError}</p><div className="state-actions">{invitationRetryable && <button className="button button-dark" onClick={retryInvitationAcceptance}>Försök igen</button>}<button className={invitationRetryable ? 'text-action' : 'button button-dark'} onClick={clearInvitation}>Till FamilyHub</button><button className="text-action" onClick={signOut}>Logga ut</button></div></section></main>
+    ? <main className="screen-state"><div className="screen-state-theme"><ThemeToggle/></div><span className="screen-spinner"/><p>Ansluter dig till familjen…</p></main>
+    : <main className="screen-state"><div className="screen-state-theme"><ThemeToggle/></div><section className="state-card"><span className="panel-overline">FAMILYHUB · INBJUDAN</span><h1>Vi kunde inte ansluta dig</h1><p>{invitationError}</p><div className="state-actions">{invitationRetryable && <button className="button button-dark" onClick={retryInvitationAcceptance}>Försök igen</button>}<button className={invitationRetryable ? 'text-action' : 'button button-dark'} onClick={clearInvitation}>Till FamilyHub</button><button className="text-action" onClick={signOut}>Logga ut</button></div></section></main>
   if (invitationToken) return <InvitationJoin preview={invitationPreview} loading={invitationLoading} busy={invitationBusy} error={invitationError} onAccept={() => void joinInvitation()} onCancel={clearInvitation}/>
+  if (location.pathname !== '/app') return <Navigate to="/app" replace/>
   if (!account.families.length) return <FamilyOnboarding displayName={account.profile.display_name} busy={familyBusy} error={familyError} signOutError={authError} onCreateFamily={createFamily} onUseInvitation={useInvitation} onSignOut={signOut}/>
 
   const activeFamily: FamilySummary = account.families.find(family => family.id === activeFamilyId) ?? account.families[0]
   const isFamilyManagement = active === 'Familj'
+  const visibleWeather = weather?.userId === session.user.id ? weather : null
+  const weatherPreferenceLoading = weatherPreferenceLoadedUserId !== session.user.id
 
   const profileInitial = account.profile.display_name.trim().charAt(0).toLocaleUpperCase('sv-SE') || '•'
 
-  async function findCityWeather(city: string, persist = true) {
+  async function findCityWeather(city: string) {
     if (!city.trim()) return
     setLocationBusy(true); setWeatherBusy(true); setWeatherError(''); setLocationHint('')
     try {
@@ -482,9 +564,16 @@ export default function App() {
       const result = data.results?.[0]
       if (!result) throw new Error('Hittade ingen ort med det namnet. Prova igen.')
       const label = [result.name, result.admin1, result.country].filter(Boolean).join(', ')
-      setWeather(await loadWeather({ latitude: result.latitude, longitude: result.longitude }, label))
-      if (persist) localStorage.setItem('familyhub-weather-city', city.trim())
-      setLocationDraft(city.trim()); setLocationOpen(false)
+      const location: SavedWeatherLocation = { latitude: result.latitude, longitude: result.longitude, label }
+      setLocationDraft(city.trim())
+      let saved = true
+      try { await saveUserWeatherPreference(session!.user.id, location) }
+      catch {
+        saved = false
+        setWeatherError('Platsen kunde inte sparas. Kontrollera anslutningen och välj orten igen.')
+      }
+      setWeather(await loadWeather(location, label, session!.user.id))
+      if (saved) setLocationOpen(false)
     } catch (error) {
       setWeatherError(error instanceof Error ? error.message : 'Något gick fel när vädret skulle hämtas.')
     } finally { setLocationBusy(false); setWeatherBusy(false) }
@@ -499,10 +588,18 @@ export default function App() {
     navigator.geolocation.getCurrentPosition(async position => {
       try {
         const coords = { latitude: position.coords.latitude, longitude: position.coords.longitude }
-        const label = `${coords.latitude.toFixed(2)}°, ${coords.longitude.toFixed(2)}°`
-        setWeather(await loadWeather(coords, label))
-        localStorage.removeItem('familyhub-weather-city')
-        setLocationOpen(false); setLocationHint('Visar väder för din aktuella plats.')
+        const label = await reverseGeocodeWeatherPlace(coords).catch(() => 'Din plats')
+        const location: SavedWeatherLocation = { ...coords, label }
+        setLocationDraft(label)
+        let saved = true
+        try { await saveUserWeatherPreference(session!.user.id, location) }
+        catch {
+          saved = false
+          setWeatherError('Platsen kunde inte sparas. Kontrollera anslutningen och välj platsen igen.')
+        }
+        setWeather(await loadWeather(coords, label, session!.user.id))
+        setLocationHint('Visar väder för din aktuella plats.')
+        if (saved) setLocationOpen(false)
       } catch (error) {
         setWeatherError(error instanceof Error ? error.message : 'Vädret kunde inte hämtas just nu.')
       } finally { setWeatherBusy(false); setLocationBusy(false) }
@@ -527,17 +624,17 @@ export default function App() {
 
   return <div className="app-shell">
     <aside className="sidebar">
-      <a className="brand" href="#home" aria-label="FamilyHub, startsida"><img className="brand-mark" src="/familyhub-icon-512.png" alt="" /><span>family<span className="brand-light">hub</span></span></a>
+      <Link className="brand" to="/app" aria-label="FamilyHub, startsida"><img className="brand-mark" src="/familyhub-icon-512.png" alt="" /><span>family<span className="brand-light">hub</span></span></Link>
       <div className="workspace-label">ERT HEM</div>
       <nav className="nav-list" aria-label="Huvudmeny">{navItems.map(item => <button key={item.label} aria-label={item.label === 'Inköpslista' && visiblePendingItemCount !== null ? `${item.label}, ${visiblePendingItemCount} varor` : item.label} title={item.label} className={`nav-item ${active === item.label ? 'selected' : ''}`} onClick={() => setActive(item.label)}><Icon name={item.icon}/><span>{item.label}</span>{item.label === 'Inköpslista' && visiblePendingItemCount !== null && visiblePendingItemCount > 0 && <span className="nav-count">{visiblePendingItemCount}</span>}</button>)}</nav>
       <div className="sidebar-bottom"><button aria-label="Familjemedlemmar" title="Familjemedlemmar" className={`nav-item ${isFamilyManagement ? 'selected' : ''}`} onClick={() => setActive('Familj')}><Icon name="settings"/><span>Familjemedlemmar</span></button><div className="profile-row"><div className="avatar profile-avatar">{profileInitial}</div><div><strong>{account.profile.display_name}</strong><small>{activeFamily.role === 'admin' ? 'Familjeadmin' : activeFamily.role === 'child' ? 'Barn' : 'Familjemedlem'}</small></div><button aria-label="Logga ut" title="Logga ut" onClick={signOut} className="icon-button"><Icon name="logout" size={17}/></button></div></div>
     </aside>
 
     <main className="main-area">
-      <header className="topbar"><div className="mobile-brand"><img className="brand-mark" src="/familyhub-icon-512.png" alt="" /> family<span className="brand-light">hub</span></div><div className="breadcrumb">{activeFamily.name} <span>/</span> <b>{active}</b></div><div className="top-actions"><div className="today-pill"><Icon name="calendar" size={16}/> <span>{dateLong}</span></div><div className="weather-wrap"><button className="weather-pill" onClick={() => setLocationOpen(!locationOpen)} aria-expanded={locationOpen} aria-label="Väder och platsinställningar">{weatherBusy ? <span className="weather-spinner"/> : <Icon name={weather && weather.code <= 3 ? 'sun' : 'cloud'} size={18}/>}<span>{weather ? `${weather.temperature}°` : 'Väder'} <small>{weatherBusy ? 'Hämtar…' : weather?.location ?? 'Ange plats'}</small></span></button>{locationOpen && <div className="location-popover"><div className="location-popover-title"><Icon name="pin" size={16}/><b>Väder och plats</b></div><p>{weatherError || locationHint || (weather ? `Väder för ${weather.location}.` : 'Använd din plats eller välj en ort för lokalt väder.')}</p>{weather && <div className="weather-detail">{weatherDescription(weather.code)} <strong>{weather.temperature}°C</strong></div>}<button className="location-button" onClick={useDeviceLocation} disabled={locationBusy}><Icon name="pin" size={15}/>{locationBusy ? 'Hämtar plats…' : 'Använd min plats'}</button><form onSubmit={event => { event.preventDefault(); void findCityWeather(locationDraft) }}><label htmlFor="location-input">Eller ange ort</label><div className="location-form"><input id="location-input" value={locationDraft} onChange={event => setLocationDraft(event.target.value)} placeholder="Sök efter en ort"/><button type="submit" disabled={locationBusy || !locationDraft.trim()} aria-label="Sök ort"><Icon name="arrow" size={16}/></button></div></form></div>}</div><div className="avatar profile-avatar top-profile">{profileInitial}</div><button className="icon-button top-logout" aria-label="Logga ut" title="Logga ut" onClick={signOut}><Icon name="logout" size={17}/></button></div></header>
+      <header className="topbar"><div className="mobile-brand"><img className="brand-mark" src="/familyhub-icon-512.png" alt="" /><span>family<span className="brand-light">hub</span></span></div><div className="breadcrumb">{activeFamily.name} <span>/</span> <b>{active}</b></div><div className="top-actions"><div className="today-pill"><Icon name="calendar" size={16}/> <span>{dateLong}</span></div><div className="weather-wrap"><button className="weather-pill" onClick={() => setLocationOpen(!locationOpen)} aria-expanded={locationOpen} aria-label="Väder och platsinställningar">{weatherBusy || weatherPreferenceLoading ? <span className="weather-spinner"/> : <Icon name={visibleWeather && visibleWeather.code <= 3 ? 'sun' : 'cloud'} size={18}/>}<span>{visibleWeather ? `${visibleWeather.temperature}°` : 'Väder'} <small>{weatherBusy ? 'Hämtar…' : visibleWeather?.location ?? 'Ange plats'}</small></span></button>{locationOpen && <div className="location-popover"><div className="location-popover-title"><Icon name="pin" size={16}/><b>Väder och plats</b></div><p>{weatherError || locationHint || (visibleWeather ? `Väder för ${visibleWeather.location}.` : 'Använd din plats eller välj en ort för lokalt väder.')}</p>{visibleWeather && <div className="weather-detail">{weatherDescription(visibleWeather.code)} <strong>{visibleWeather.temperature}°C</strong></div>}<button className="location-button" onClick={useDeviceLocation} disabled={locationBusy || weatherPreferenceLoading}><Icon name="pin" size={15}/>{locationBusy ? 'Hämtar plats…' : 'Använd min plats'}</button><form onSubmit={event => { event.preventDefault(); void findCityWeather(locationDraft) }}><label htmlFor="location-input">Eller ange ort</label><div className="location-form"><input id="location-input" value={locationDraft} onChange={event => setLocationDraft(event.target.value)} placeholder="Sök efter en ort" disabled={weatherPreferenceLoading}/><button type="submit" disabled={locationBusy || weatherPreferenceLoading || !locationDraft.trim()} aria-label="Sök ort"><Icon name="arrow" size={16}/></button></div></form></div>}</div><InstallGuide platform={getInstallPlatform(navigator.userAgent, navigator.platform, navigator.maxTouchPoints)} canInstall={pwaInstall.canInstall} installed={pwaInstall.installed} onInstall={pwaInstall.install}/><ThemeToggle/><div className="avatar profile-avatar top-profile">{profileInitial}</div><button className="icon-button top-logout" aria-label="Logga ut" title="Logga ut" onClick={signOut}><Icon name="logout" size={17}/></button></div></header>
       {authError && <div className="session-alert" role="alert">{authError}<button onClick={() => setAuthError('')} aria-label="Stäng meddelande">×</button></div>}
       {isFamilyManagement ? <FamilyManagement familyId={activeFamily.id} familyName={activeFamily.name} currentUserId={session.user.id} isAdmin={activeFamily.role === 'admin'} onUseInvitation={useInvitation}/> : active === 'Inköpslista' ? <ShoppingList key={activeFamily.id} familyId={activeFamily.id} familyName={activeFamily.name} userId={session.user.id} onPendingCountChange={reportPendingCount} onListReady={reportListReady}/> : <div className="content-wrap">
-        <section className="welcome-row"><div><div className="eyebrow">{dateLong.toLocaleUpperCase('sv-SE')} <span className="eyebrow-dot">·</span> {activeFamily.name.toLocaleUpperCase('sv-SE')}</div><h1>{dashboardGreeting}, {greetingName} <span className="wave">✳</span></h1><p>Här är familjens planer för dagen.</p></div><button className="button button-dark" onClick={() => setNewItem(true)}><Icon name="plus" size={18}/> Lägg till på dagen</button></section>
+        <section className="welcome-row"><div><div className="eyebrow">{dateLong.toLocaleUpperCase('sv-SE')} <span className="eyebrow-dot">·</span> {activeFamily.name.toLocaleUpperCase('sv-SE')}</div><h1>{dashboardGreeting}, {greetingName} <span className="wave">✳</span></h1><p>Här är familjens planer för dagen.</p></div><button className="button button-dark" onClick={() => setNewItem(true)}><Icon name="plus" size={18}/><span className="quick-add-full">Lägg till på dagen</span><span className="quick-add-short">Lägg till</span></button></section>
         <section className="summary-grid" aria-label="Familjens översikt">
           <article className="summary-card">
             <div className="summary-top"><span className="summary-icon icon-blue"><Icon name="calendar"/></span><span className="summary-kicker">IDAG</span></div>
@@ -556,7 +653,7 @@ export default function App() {
           </button>
         </section>
 
-        <section className="dashboard-grid"><div className="panel agenda-panel"><div className="panel-heading"><div><div className="panel-overline">DAGENS PLAN</div><h2>Dagens agenda</h2></div><button className="text-action" onClick={() => setActive('Kalender')}>Hela kalendern <Icon name="arrow" size={15}/></button></div><div className="agenda-date"><span className="date-square"><b>{weekdayShort}</b><strong>{dayNumber}</strong></span><span><b>{dayName.charAt(0).toUpperCase() + dayName.slice(1)}</b><small>{dateShort} · Idag</small></span><span className="agenda-weather">{weather && <><Icon name={weather.code <= 3 ? 'sun' : 'cloud'} size={16}/> {weather.temperature}°</>}</span></div><div className="event-list">{events.length ? events.map(event => <div className={'event-row ' + event.color} key={event.title}><time>{event.time}</time><span className={'event-marker ' + event.color}/><div className={'event-icon ' + event.color}>{event.icon}</div><div className="event-info"><b>{event.title}</b><small>Familjens kalender</small></div><button aria-label={'Fler alternativ för ' + event.title} className="icon-button event-more"><Icon name="more" size={18}/></button></div>) : <p className="agenda-empty">Inga planerade händelser ännu.</p>}</div><button className="agenda-add" onClick={() => setActive('Kalender')}><Icon name="plus" size={16}/> Lägg till händelse</button></div>
+        <section className="dashboard-grid"><div className="panel agenda-panel"><div className="panel-heading"><div><div className="panel-overline">DAGENS PLAN</div><h2>Dagens agenda</h2></div><button className="text-action" onClick={() => setActive('Kalender')}>Hela kalendern <Icon name="arrow" size={15}/></button></div><div className="agenda-date"><span className="date-square"><b>{weekdayShort}</b><strong>{dayNumber}</strong></span><span><b>{dayName.charAt(0).toUpperCase() + dayName.slice(1)}</b><small>{dateShort} · Idag</small></span><span className="agenda-weather">{visibleWeather && <><Icon name={visibleWeather.code <= 3 ? 'sun' : 'cloud'} size={16}/> {visibleWeather.temperature}°</>}</span></div><div className="event-list">{events.length ? events.map(event => <div className={'event-row ' + event.color} key={event.title}><time>{event.time}</time><span className={'event-marker ' + event.color}/><div className={'event-icon ' + event.color}>{event.icon}</div><div className="event-info"><b>{event.title}</b><small>Familjens kalender</small></div><button aria-label={'Fler alternativ för ' + event.title} className="icon-button event-more"><Icon name="more" size={18}/></button></div>) : <p className="agenda-empty">Inga planerade händelser ännu.</p>}</div><button className="agenda-add" onClick={() => setActive('Kalender')}><Icon name="plus" size={16}/> Lägg till händelse</button></div>
 
         <div className="right-column"><div className="panel tasks-panel"><div className="panel-heading"><div><div className="panel-overline">SMÅ SAKER, GJORDA</div><h2>Familjeuppgifter <span className="heading-count">{tasks.filter(task => !task.done).length}</span></h2></div><button className="icon-button" aria-label="Fler alternativ för uppgifter"><Icon name="more"/></button></div><div className="task-list">{tasks.length ? tasks.map(task => <label key={task.id} className={'task-row ' + (task.done ? 'task-done' : '')}><input type="checkbox" checked={task.done} onChange={() => setTasks(tasks.map(item => item.id === task.id ? { ...item, done: !item.done } : item))}/><span className="custom-check"><Icon name="check" size={13}/></span><span className="task-copy"><b>{task.title}</b><small>{task.meta}</small></span></label>) : <p className="task-empty">Inga uppgifter ännu.</p>}</div><button className="add-task" onClick={() => setNewItem(true)}><Icon name="plus" size={16}/> Lägg till uppgift</button></div>
           <div className="quote-card"><div className="quote-art"><span className="sun-disc"/><span className="hill hill-one"/><span className="hill hill-two"/><span className="hill hill-three"/></div><div className="quote-copy"><span className="quote-label"><Icon name="sparkle" size={14}/> EN LITEN PÅMINNELSE</span><p>”Det bästa med minnen är att skapa dem.”</p><small>Ge plats åt något fint idag.</small></div></div>

@@ -5,7 +5,7 @@ import { getGroceryQuickPicks, getGrocerySuggestions, makeCustomGroceryProduct, 
 import { calculateGroceryPurchaseForecasts, type GroceryPurchaseForecast } from '../../lib/groceryPurchaseForecast'
 import { groceryForecastDismissals } from '../../lib/groceryForecastDismissalsApi'
 import { filterDismissedPurchaseForecasts, mergeForecastDismissal, type GroceryForecastDismissal } from '../../lib/groceryForecastDismissals'
-import { formatPurchaseIntervalLabel, groceryForecastAddLabel, purchaseForecastStatusLabel } from '../../lib/groceryText'
+import { formatPurchaseIntervalLabel, groceryForecastAddLabel } from '../../lib/groceryText'
 import { GROCERY_LIST_SYNC_EVENT, subscribeToGroceryForecastDismissals, type GroceryListSyncNotice } from '../../lib/groceryListRealtime'
 import { normalizeGroceryItemKey } from '../../lib/groceryCatalog'
 import { supabase } from '../../lib/supabase'
@@ -294,10 +294,9 @@ export function ShoppingList({ familyId, familyName, userId, onPendingCountChang
     const isEditing = editingQuantity === item.id
     return <li id={`shopping-item-${item.id}`} className={`shopping-item ${item.is_completed ? 'shopping-item-done' : ''} ${highlightedItemId === item.id ? 'shopping-item-highlighted' : ''}`} key={item.id}>
       <label className="shopping-check"><input type="checkbox" checked={item.is_completed} disabled={busy} onChange={event => void updateItem(() => shoppingList.setCompleted(item, event.target.checked))}/><span aria-hidden="true"/></label>
-      <div className="shopping-item-copy"><strong>{item.name}</strong>{isEditing
+      <div className="shopping-item-copy"><div className="shopping-item-description"><strong>{item.name}</strong>{item.added_by && memberNames.has(item.added_by) && <small>Tillagd av {memberNames.get(item.added_by)}</small>}</div>{isEditing
         ? <input className="shopping-quantity-edit" aria-label={`Mängd för ${item.name}`} autoFocus value={quantityDraft} onChange={event => setQuantityDraft(event.target.value)} onKeyDown={event => quantityKeyDown(event, item)} onBlur={() => { if (!quantitySaving.current) void saveQuantity(item) }}/>
         : <button className="shopping-quantity" onClick={() => { setEditingQuantity(item.id); setQuantityDraft(item.quantity ?? '') }} aria-label={`Ändra mängd för ${item.name}`}>{item.quantity || 'Lägg till mängd'}</button>}
-        {item.added_by && memberNames.has(item.added_by) && <small>Tillagd av {memberNames.get(item.added_by)}</small>}
       </div>
       <button className="shopping-remove" disabled={busy} onClick={() => void updateItem(() => shoppingList.remove(item.id))} aria-label={`Ta bort ${item.name}`} title="Ta bort">×</button>
     </li>
@@ -328,7 +327,6 @@ export function ShoppingList({ familyId, familyName, userId, onPendingCountChang
         return <li className="grocery-forecast-row" key={forecastKey}>
         <button type="button" className="grocery-forecast" disabled={busy} onClick={() => chooseProduct(makeCustomGroceryProduct(forecast.productName))}>
           <span className="grocery-forecast-product"><strong>{forecast.productName}</strong><small>{formatPurchaseIntervalLabel(forecast.medianIntervalDays)}</small></span>
-          <span className={`grocery-forecast-status ${forecast.status === 'due' ? 'grocery-forecast-status-due' : ''}`}>{purchaseForecastStatusLabel(forecast.status)}</span>
           <span className="grocery-forecast-action">{groceryForecastAddLabel}</span>
         </button>
         <button type="button" className="grocery-forecast-dismiss" aria-label={`Dölj ${forecast.productName} från familjens prognoser`} title="Dölj för familjen" disabled={busy || dismissingForecastKeys.has(forecastKey)} onClick={() => void dismissPurchaseForecast(forecast)}>×</button>

@@ -43,7 +43,7 @@ test('favicon, Apple touch icon, and PWA icon variants exist with their declared
 
 test('service worker updates its cache and precaches the new brand assets', () => {
   const serviceWorker = read('public/sw.js')
-  assert.match(serviceWorker, /familyhub-shell-v3/)
+  assert.match(serviceWorker, /familyhub-shell-v5/)
   for (const asset of ['/favicon.png', '/apple-touch-icon.png', '/familyhub-icon-192.png', '/familyhub-icon-512.png', '/familyhub-icon-maskable-512.png']) {
     assert.ok(serviceWorker.includes(`'${asset}'`), `${asset} is precached`)
   }

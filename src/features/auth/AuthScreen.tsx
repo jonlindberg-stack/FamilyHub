@@ -1,8 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react'
-
-type AuthMode = 'login' | 'signup'
+import { Link } from 'react-router-dom'
+import type { AuthRouteMode } from '../../lib/appRouting'
+import { ThemeToggle } from '../theme/ThemeToggle'
 
 type AuthScreenProps = {
+  mode: AuthRouteMode
   busy: boolean
   error: string
   notice: string
@@ -10,10 +12,10 @@ type AuthScreenProps = {
   invitedEmail: string | null
   onLogin: (email: string, password: string) => Promise<void>
   onSignup: (email: string, password: string, displayName: string) => Promise<void>
+  onModeChange: (mode: AuthRouteMode) => void
 }
 
-export function AuthScreen({ busy, error, notice, invitation, invitedEmail, onLogin, onSignup }: AuthScreenProps) {
-  const [mode, setMode] = useState<AuthMode>(invitation ? 'signup' : 'login')
+export function AuthScreen({ mode, busy, error, notice, invitation, invitedEmail, onLogin, onSignup, onModeChange }: AuthScreenProps) {
   const [displayName, setDisplayName] = useState('')
   const [email, setEmail] = useState(invitedEmail ?? '')
   const [password, setPassword] = useState('')
@@ -28,15 +30,15 @@ export function AuthScreen({ busy, error, notice, invitation, invitedEmail, onLo
 
   return <main className="access-shell">
     <section className="access-aside">
-      <a className="brand access-brand" href="#home" aria-label="FamilyHub startsida"><img className="brand-mark" src="/familyhub-icon-512.png" alt="" /><span>family<span className="brand-light">hub</span></span></a>
+      <header className="access-header"><Link className="brand access-brand" to="/" aria-label="FamilyHub startsida"><img className="brand-mark" src="/familyhub-icon-512.png" alt="" /><span>family<span className="brand-light">hub</span></span></Link><ThemeToggle /></header>
       <div className="access-message"><span className="access-kicker">VARDAGEN, I SYNC</span><h1>Ett hem.<br/>Ett gemensamt flöde.</h1><p>Samla familjens planer, uppgifter och inköp på ett ställe.</p><div className="access-orbit"><span/><span/><span/><i/></div></div>
       <span className="access-footnote">En lugnare vardag börjar här.</span>
     </section>
     <section className="access-main">
       <div className="access-card">
         <div className="access-tabs" role="tablist" aria-label="Välj inloggning eller registrering">
-          <button type="button" role="tab" aria-selected={mode === 'login'} className={mode === 'login' ? 'active' : ''} onClick={() => setMode('login')}>Logga in</button>
-          <button type="button" role="tab" aria-selected={mode === 'signup'} className={mode === 'signup' ? 'active' : ''} onClick={() => setMode('signup')}>Skapa konto</button>
+          <button type="button" role="tab" aria-selected={mode === 'login'} className={mode === 'login' ? 'active' : ''} onClick={() => onModeChange('login')}>Logga in</button>
+          <button type="button" role="tab" aria-selected={mode === 'signup'} className={mode === 'signup' ? 'active' : ''} onClick={() => onModeChange('signup')}>Skapa konto</button>
         </div>
         <span className="panel-overline">{invitation ? 'FAMILYHUB · FAMILJEINBJUDAN' : 'FAMILYHUB · FAMILJENS NAV'}</span>
         <h2>{invitation ? mode === 'login' ? 'Logga in för att fortsätta' : 'Du har blivit inbjuden' : mode === 'login' ? 'Välkommen tillbaka' : 'Börja med ditt konto'}</h2>

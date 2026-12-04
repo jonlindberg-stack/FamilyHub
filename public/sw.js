@@ -1,4 +1,4 @@
-const CACHE = 'familyhub-shell-v3'
+const CACHE = 'familyhub-shell-v5'
 const SHELL = [
   '/',
   '/manifest.webmanifest',

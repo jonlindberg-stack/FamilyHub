@@ -113,9 +113,11 @@ test('shopping list renders only near and due forecasts and routes clicks throug
   assert.match(component, /calculateGroceryPurchaseForecasts\(history, familyId, Date\.now\(\), items\)/)
   assert.match(component, /filter\(\(forecast\): forecast is GroceryPurchaseForecast & \{ status: 'approaching' \| 'due' \} => forecast\.status !== 'early'\)/)
   assert.match(component, /Dags att fylla p\\u00e5\?/)
-  assert.match(component, /purchaseForecastStatusLabel\(forecast\.status\)/)
   assert.match(component, /chooseProduct\(makeCustomGroceryProduct\(forecast\.productName\)\)/)
+  assert.match(component, /className="grocery-forecast-product"><strong>\{forecast\.productName\}<\/strong><small>\{formatPurchaseIntervalLabel\(forecast\.medianIntervalDays\)\}/)
   assert.match(component, /className="grocery-forecast-action">\{groceryForecastAddLabel\}/)
+  assert.doesNotMatch(component, /grocery-forecast-status|purchaseForecastStatusLabel/)
+  assert.match(component, /className="grocery-forecast-dismiss"[\s\S]*?>×<\/button>/)
   assert.match(component, /purchaseForecasts\.map\(forecast =>/)
 })
 

@@ -20,6 +20,11 @@ export type Database = {
         { id: string; display_name: string; created_at?: string },
         { id?: string; display_name?: string; created_at?: string }
       >
+      user_weather_preferences: TableShape<
+        { user_id: string; latitude: number; longitude: number; location_label: string },
+        { user_id: string; latitude: number; longitude: number; location_label: string },
+        { latitude?: number; longitude?: number; location_label?: string }
+      >
       family_members: TableShape<
         { id: string; family_id: string; user_id: string | null; display_name: string; role: 'admin' | 'member' | 'child'; created_at: string },
         { id?: string; family_id: string; user_id?: string | null; display_name: string; role: 'admin' | 'member' | 'child'; created_at?: string },
