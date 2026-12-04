@@ -35,7 +35,7 @@ export function buildGroceryUsage(
   for (const entry of entries) {
     if (entry.family_id !== familyId || (entry.event_type !== 'purchased' && entry.event_type !== 'added')) continue
     const catalogProduct = catalogProductForName(entry.product_name)
-    const key = normalizeGroceryName(catalogProduct?.name ?? entry.product_name)
+    const key = normalizeGroceryItemKey(catalogProduct?.name ?? entry.product_name)
     if (!key) continue
     const usage = stats.get(key) ?? emptyUsage()
     if (entry.event_type === 'purchased') {
@@ -52,7 +52,7 @@ export function buildGroceryUsage(
 
 function productUsage(product: GroceryProduct, usage: Map<string, GroceryUsage>): GroceryUsage {
   return [product.name, ...product.aliases].reduce((combined, label) => {
-    const match = usage.get(normalizeGroceryName(label))
+    const match = usage.get(normalizeGroceryItemKey(label))
     if (!match) return combined
     combined.purchases += match.purchases
     combined.additions += match.additions
@@ -75,7 +75,7 @@ function customHistoryProducts(entries: GroceryHistoryEntry[], familyId: string)
   const products = new Map<string, GroceryProduct>()
   for (const entry of entries) {
     if (entry.family_id !== familyId || !entry.product_name.trim() || catalogProductForName(entry.product_name)) continue
-    const key = normalizeGroceryName(entry.product_name)
+    const key = normalizeGroceryItemKey(entry.product_name)
     if (!key || products.has(key)) continue
     products.set(key, {
       id: `custom-${key.replace(/[^a-z0-9]+/g, '-')}`,
@@ -91,7 +91,7 @@ function existingListProducts(items: ExistingGroceryItem[] = []): GroceryProduct
   const products = new Map<string, GroceryProduct>()
   for (const item of items) {
     if (!item.name.trim() || catalogProductForName(item.name)) continue
-    const key = normalizeGroceryName(item.name)
+    const key = normalizeGroceryItemKey(item.name)
     if (key && !products.has(key)) products.set(key, {
       id: `list-${key.replace(/[^a-z0-9]+/g, '-')}`,
       name: item.name.trim(),
@@ -113,7 +113,7 @@ export function getGrocerySuggestions(
   const usage = buildGroceryUsage(entries, familyId)
   const candidateMap = new Map<string, GroceryProduct>()
   for (const product of [...commonGroceryProducts, ...customHistoryProducts(entries, familyId), ...existingListProducts(options.existingItems)]) {
-    const key = normalizeGroceryName(product.name)
+    const key = normalizeGroceryItemKey(product.name)
     if (!candidateMap.has(key)) candidateMap.set(key, product)
   }
   const candidates = [...candidateMap.values()]
@@ -174,7 +174,7 @@ export function getGroceryQuickPicks(
   const now = options.now ?? Date.now()
   const purchaseStats = calculateGroceryPurchaseStats(entries, familyId)
   const existingByName = new Map((options.existingItems ?? []).map(item => [normalizeGroceryItemKey(item.name), item]))
-  const catalogKeys = new Set(commonGroceryProducts.map(product => normalizeGroceryName(product.name)))
+  const catalogKeys = new Set(commonGroceryProducts.map(product => normalizeGroceryItemKey(product.name)))
   const familyPurchaseHistory = entries.filter(entry => entry.family_id === familyId && entry.event_type === 'purchased')
   const candidates: GroceryProduct[] = [...commonGroceryProducts, ...customHistoryProducts(familyPurchaseHistory, familyId)]
   const withFamilyActivity = candidates
@@ -183,14 +183,14 @@ export function getGroceryQuickPicks(
   const defaults = defaultQuickPickIds
     .map(id => commonGroceryProducts.find(product => product.id === id))
     .filter((product): product is GroceryProduct => Boolean(product))
-    .filter(product => !withFamilyActivity.some(({ product: active }) => normalizeGroceryName(active.name) === normalizeGroceryName(product.name)))
+    .filter(product => !withFamilyActivity.some(({ product: active }) => normalizeGroceryItemKey(active.name) === normalizeGroceryItemKey(product.name)))
     .map(product => ({ product, usage: productUsage(product, usage) }))
   const result = [...withFamilyActivity, ...defaults, ...candidates
-    .filter(product => !catalogKeys.has(normalizeGroceryName(product.name)) && !withFamilyActivity.some(({ product: active }) => active.id === product.id))
+    .filter(product => !catalogKeys.has(normalizeGroceryItemKey(product.name)) && !withFamilyActivity.some(({ product: active }) => active.id === product.id))
     .map(product => ({ product, usage: productUsage(product, usage) }))]
   const seen = new Set<string>()
   const candidatesForRanking = result.filter(({ product }) => {
-    const key = normalizeGroceryName(product.name)
+    const key = normalizeGroceryItemKey(product.name)
     if (seen.has(key)) return false
     seen.add(key)
     return true
@@ -216,7 +216,7 @@ export function resolveEnterProduct(
   if (!name) return null
   if (suggestions.length) return suggestions[Math.max(0, Math.min(activeIndex, suggestions.length - 1))]
   return {
-    id: `custom-${normalizeGroceryName(name).replace(/[^a-z0-9]+/g, '-')}`,
+    id: `custom-${normalizeGroceryItemKey(name).replace(/[^a-z0-9]+/g, '-')}`,
     name,
     category: 'Egen vara',
     aliases: [],
@@ -227,7 +227,7 @@ export function makeCustomGroceryProduct(query: string): GroceryProduct | null {
   const name = query.trim()
   if (!name) return null
   return {
-    id: `custom-${normalizeGroceryName(name).replace(/[^a-z0-9]+/g, '-')}`,
+    id: `custom-${normalizeGroceryItemKey(name).replace(/[^a-z0-9]+/g, '-')}`,
     name,
     category: 'Egen vara',
     aliases: [],

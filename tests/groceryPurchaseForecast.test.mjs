@@ -1,7 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { calculateGroceryPurchaseForecasts } from '../src/lib/groceryPurchaseForecast.ts'
+import { formatPurchaseIntervalLabel, groceryForecastAddLabel, purchaseForecastStatusLabel } from '../src/lib/groceryText.ts'
 
 const familyA = 'family-a'
 const familyB = 'family-b'
@@ -108,9 +111,33 @@ test('calculating a forecast does not mutate history or add list products', () =
 test('shopping list renders only near and due forecasts and routes clicks through existing product selection', () => {
   const component = readFileSync(new URL('../src/features/groceries/ShoppingList.tsx', import.meta.url), 'utf8')
   assert.match(component, /calculateGroceryPurchaseForecasts\(history, familyId, Date\.now\(\), items\)/)
-  assert.match(component, /filter\(forecast => forecast\.status !== 'early'\)/)
+  assert.match(component, /filter\(\(forecast\): forecast is GroceryPurchaseForecast & \{ status: 'approaching' \| 'due' \} => forecast\.status !== 'early'\)/)
   assert.match(component, /Dags att fylla p\\u00e5\?/)
-  assert.match(component, /forecast\.status === 'due' \? 'Dags att k\\u00f6pa' : 'Dags snart'/)
+  assert.match(component, /purchaseForecastStatusLabel\(forecast\.status\)/)
   assert.match(component, /chooseProduct\(makeCustomGroceryProduct\(forecast\.productName\)\)/)
+  assert.match(component, /className="grocery-forecast-action">\{groceryForecastAddLabel\}/)
   assert.match(component, /purchaseForecasts\.map\(forecast =>/)
+})
+
+test('forecast labels resolve to correctly accented Swedish UI text and interval grammar', () => {
+  assert.equal(groceryForecastAddLabel, '+ L\u00e4gg till')
+  assert.equal(purchaseForecastStatusLabel('approaching'), 'Dags snart')
+  assert.equal(purchaseForecastStatusLabel('due'), 'Dags att k\u00f6pa')
+  assert.equal(formatPurchaseIntervalLabel(1), 'Brukar k\u00f6pas varje dag')
+  assert.equal(formatPurchaseIntervalLabel(2), 'Brukar k\u00f6pas var 2:a dag')
+  assert.equal(formatPurchaseIntervalLabel(4), 'Brukar k\u00f6pas var 4:e dag')
+  assert.equal(formatPurchaseIntervalLabel(0), 'K\u00f6pintervall saknas')
+})
+
+test('application source contains no common UTF-8 mojibake sequences', () => {
+  const sourceRoot = fileURLToPath(new URL('../src/', import.meta.url))
+  const collectSourceFiles = directory => readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
+    const path = join(directory, entry.name)
+    if (entry.isDirectory()) return collectSourceFiles(path)
+    return /\.(ts|tsx|css)$/.test(entry.name) ? [path] : []
+  })
+  const sourceText = collectSourceFiles(sourceRoot)
+    .map(path => readFileSync(path, 'utf8'))
+    .join('\n')
+  assert.doesNotMatch(sourceText, /\u00c3[\u00a0-\u00bf]/u)
 })

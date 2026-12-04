@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 
 import { shoppingList } from '../../lib/shoppingListApi'
 import { findExistingGroceryItem, getExistingListProductDisposition, splitShoppingItems, type ShoppingItem, type ShoppingSnapshot } from '../../lib/shoppingList'
 import { getGroceryQuickPicks, getGrocerySuggestions, makeCustomGroceryProduct, resolveEnterProduct, type GrocerySuggestion } from '../../lib/grocerySuggestions'
-import { calculateGroceryPurchaseForecasts } from '../../lib/groceryPurchaseForecast'
+import { calculateGroceryPurchaseForecasts, type GroceryPurchaseForecast } from '../../lib/groceryPurchaseForecast'
+import { formatPurchaseIntervalLabel, groceryForecastAddLabel, purchaseForecastStatusLabel } from '../../lib/groceryText'
 
 type Props = { familyId: string; familyName: string; userId: string }
 
@@ -127,20 +128,12 @@ export function ShoppingList({ familyId, familyName, userId }: Props) {
 
   const items = snapshot?.items ?? []
   const { pending, completed } = splitShoppingItems(items)
-  const memberNames = new Map((snapshot?.members ?? []).filter(member => member.user_id).map(member => [member.user_id!, member.user_id === userId ? 'Du' : member.display_name]))
+  const memberNames = new Map((snapshot?.members ?? []).filter(member => member.user_id).map(member => [member.user_id!, member.user_id === userId ? 'dig' : member.display_name]))
   const history = snapshot?.history ?? []
   const suggestions = getGrocerySuggestions(name, history, familyId, { limit: 7, existingItems: items })
   const quickPicks = getGroceryQuickPicks(history, familyId, { limit: 6, existingItems: items })
   const purchaseForecasts = calculateGroceryPurchaseForecasts(history, familyId, Date.now(), items)
-    .filter(forecast => forecast.status !== 'early')
-
-  function purchaseIntervalLabel(days: number) {
-    const roundedDays = Math.max(1, Math.round(days))
-    const ordinal = roundedDays <= 2 ? 'a' : 'e'
-    return roundedDays === 1
-      ? 'Brukar k\u00f6pas varje dag'
-      : `Brukar k\u00f6pas var ${roundedDays}:${ordinal} dag`
-  }
+    .filter((forecast): forecast is GroceryPurchaseForecast & { status: 'approaching' | 'due' } => forecast.status !== 'early')
 
   function renderItem(item: ShoppingItem) {
     const isEditing = editingQuantity === item.id
@@ -176,16 +169,16 @@ export function ShoppingList({ familyId, familyName, userId }: Props) {
       <div className="grocery-forecasts-heading"><h2 id="grocery-forecasts-heading">{'Dags att fylla p\u00e5?'}</h2></div>
       <ul>{purchaseForecasts.map(forecast => <li key={forecast.productName}>
         <button type="button" className="grocery-forecast" disabled={busy} onClick={() => chooseProduct(makeCustomGroceryProduct(forecast.productName))}>
-          <span className="grocery-forecast-product"><strong>{forecast.productName}</strong><small>{purchaseIntervalLabel(forecast.medianIntervalDays)}</small></span>
-          <span className={`grocery-forecast-status ${forecast.status === 'due' ? 'grocery-forecast-status-due' : ''}`}>{forecast.status === 'due' ? 'Dags att k\u00f6pa' : 'Dags snart'}</span>
-          <span className="grocery-forecast-action">+ L\u00e4gg till</span>
+          <span className="grocery-forecast-product"><strong>{forecast.productName}</strong><small>{formatPurchaseIntervalLabel(forecast.medianIntervalDays)}</small></span>
+          <span className={`grocery-forecast-status ${forecast.status === 'due' ? 'grocery-forecast-status-due' : ''}`}>{purchaseForecastStatusLabel(forecast.status)}</span>
+          <span className="grocery-forecast-action">{groceryForecastAddLabel}</span>
         </button>
       </li>)}</ul>
     </section>}
     {!name.trim() && !loading && snapshot && <div className="grocery-quick-picks" aria-label="Vanliga varor"><span>Snabbval</span>{quickPicks.map(product => {
       const existing = findExistingGroceryItem(product.name, items)
       const disposition = getExistingListProductDisposition(existing)
-      return <button className={disposition === 'already-listed' ? 'grocery-quick-existing' : ''} key={product.id} type="button" disabled={busy} onClick={() => chooseProduct(product)}><span>{disposition === 'reactivate' ? '+ Lägg till · ' : ''}{product.name}</span>{disposition === 'already-listed' && <small>Ligger redan i listan</small>}</button>
+      return <button className={disposition === 'already-listed' ? 'grocery-quick-existing' : ''} key={product.id} type="button" disabled={busy} onClick={() => chooseProduct(product)}><span>{product.name}</span>{disposition === 'already-listed' && <small>Ligger redan i listan</small>}</button>
     })}</div>}
     {error && <div className="shopping-error" role="alert">{error}<button onClick={() => void refresh()} disabled={loading}>Försök igen</button></div>}
     {loading ? <div className="shopping-state"><span className="screen-spinner"/><p>Hämtar inköpslistan…</p></div> : snapshot && <>

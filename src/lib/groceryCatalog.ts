@@ -132,5 +132,10 @@ export function normalizeGroceryName(value: string): string {
 }
 
 export function normalizeGroceryItemKey(value: string): string {
-  return value.trim().toLocaleLowerCase('sv-SE').replace(/[åä]/g, 'a').replace(/ö/g, 'o').replace(/\s+/g, ' ')
+  return value
+    .replace(/[\u0009-\u000D\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]+/gu, ' ')
+    .replace(/^ | $/g, '')
+    .toLocaleLowerCase('sv-SE')
+    .replace(/[\u00E5\u00E4]/g, 'a')
+    .replace(/\u00F6/g, 'o')
 }

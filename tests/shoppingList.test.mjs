@@ -72,6 +72,19 @@ test('adding a quick item trims its name and stores an empty optional quantity a
   assert.equal(state.items.length, 1)
 })
 
+test('normalization detects Swedish duplicates without changing the saved product name', async () => {
+  const { gateway, state } = makeGateway()
+  const service = createShoppingListService(gateway)
+  const created = await service.add(existingList.id, { name: '  \u00c4GG  ', added_by: 'user-1' })
+  assert.equal(created.status, 'added')
+  assert.equal(state.items[0].name, '\u00c4GG')
+
+  const duplicate = await service.add(existingList.id, { name: 'agg', added_by: 'user-1' })
+  assert.equal(duplicate.status, 'exists')
+  assert.equal(state.items.length, 1)
+  assert.equal(state.items[0].name, '\u00c4GG')
+})
+
 test('data layer returns the existing item for a Swedish accent and case-insensitive duplicate', async () => {
   const { gateway, state } = makeGateway()
   state.items = [{ ...item('milk'), name: 'Mjölk', quantity: '2 l' }]

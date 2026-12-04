@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { commonGroceryProducts, normalizeGroceryName } from '../src/lib/groceryCatalog.ts'
+import { commonGroceryProducts, normalizeGroceryItemKey, normalizeGroceryName } from '../src/lib/groceryCatalog.ts'
 import { buildGroceryUsage, getGroceryQuickPicks, getGrocerySuggestions, makeCustomGroceryProduct, resolveEnterProduct } from '../src/lib/grocerySuggestions.ts'
 import { findExistingGroceryItem } from '../src/lib/shoppingList.ts'
 
@@ -21,6 +21,23 @@ test('normalization and autocomplete support Swedish diacritics, aliases, partia
   const result = getGrocerySuggestions('MELLANMJÖ', [], familyA)
   assert.equal(result[0]?.name, 'Mellanmjölk')
   assert.equal(getGrocerySuggestions('mjolk', [], familyA)[0]?.name, 'Mjölk')
+})
+
+test('Swedish and unaccented queries find canonical egg and milk product names', () => {
+  assert.equal(getGrocerySuggestions('\u00e4gg', [], familyA)[0]?.name, '\u00c4gg')
+  assert.equal(getGrocerySuggestions('agg', [], familyA)[0]?.name, '\u00c4gg')
+  assert.equal(getGrocerySuggestions('mj\u00f6lk', [], familyA)[0]?.name, 'Mj\u00f6lk')
+  assert.equal(getGrocerySuggestions('mjolk', [], familyA)[0]?.name, 'Mj\u00f6lk')
+})
+
+test('database product keys match Swedish case, accents, and repeated whitespace consistently', () => {
+  assert.equal(normalizeGroceryItemKey('\u00c4GG'), 'agg')
+  assert.equal(normalizeGroceryItemKey('\u00e4gg'), 'agg')
+  assert.equal(normalizeGroceryItemKey('agg'), 'agg')
+  assert.equal(normalizeGroceryItemKey('  MJ\u00d6LK\t  '), 'mjolk')
+  assert.equal(normalizeGroceryItemKey('mj\u00f6lk'), 'mjolk')
+  assert.equal(normalizeGroceryItemKey('Mellanmj\u00f6lk'), 'mellanmjolk')
+  assert.notEqual(normalizeGroceryItemKey('mj\u00f6lk'), normalizeGroceryItemKey('mellanmj\u00f6lk'))
 })
 
 test('autocomplete returns skimmable product categories and Enter resolves the best match', () => {
@@ -152,6 +169,15 @@ test('shopping search shows already-listed status but no purchased status label'
   assert.match(component, /Ligger redan i listan/)
   assert.match(component, /disposition === 'reactivate'/)
   assert.doesNotMatch(component, /Köpt/)
+})
+
+test('quick picks use name-only labels while self attribution says dig', () => {
+  const component = readFileSync(new URL('../src/features/groceries/ShoppingList.tsx', import.meta.url), 'utf8')
+  const quickPickSection = component.slice(component.indexOf('className="grocery-quick-picks"'), component.indexOf('{error &&'))
+  assert.match(component, /member\.user_id === userId \? 'dig' : member\.display_name/)
+  assert.match(quickPickSection, /onClick=\{\(\) => chooseProduct\(product\)\}/)
+  assert.match(quickPickSection, /<span>\{product\.name\}<\/span>/)
+  assert.doesNotMatch(quickPickSection, /L\u00e4gg till|Lägg till|\+ /)
 })
 
 test('added events are supplemental and never increase purchase counts', () => {
