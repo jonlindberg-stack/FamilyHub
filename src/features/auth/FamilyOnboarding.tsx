@@ -21,7 +21,7 @@ export function FamilyOnboarding({ displayName, busy, error, signOutError, onCre
   }
 
   return <main className="onboarding-shell">
-    <header className="onboarding-header"><a className="brand" href="#home"><span className="brand-mark"><span/><span/><span/><span/></span><span>family<span className="brand-light">hub</span></span></a><button type="button" className="logout-button" onClick={onSignOut}>Logga ut</button></header>
+    <header className="onboarding-header"><a className="brand" href="#home"><img className="brand-mark" src="/familyhub-icon-512.png" alt="" /><span>family<span className="brand-light">hub</span></span></a><button type="button" className="logout-button" onClick={onSignOut}>Logga ut</button></header>
     <section className="onboarding-content">
       <div className="onboarding-step"><span>01</span><i/><span>02</span><small>KONTO</small><small>DIN FAMILJ</small></div>
       <div className="onboarding-card"><span className="panel-overline">VÄLKOMMEN, {displayName.toLocaleUpperCase('sv-SE')}</span><div className="onboarding-tabs"><button type="button" className={mode === 'create' ? 'active' : ''} onClick={() => setMode('create')}>Skapa familj</button><button type="button" className={mode === 'join' ? 'active' : ''} onClick={() => setMode('join')}>Gå med i familj</button></div>{mode === 'create' ? <><h1>Skapa er familj</h1><p>Ge familjens gemensamma plats ett namn. Du blir administratör och kan bjuda in resten av familjen senare.</p>

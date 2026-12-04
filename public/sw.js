@@ -1,5 +1,13 @@
-const CACHE = 'familyhub-shell-v2'
-const SHELL = ['/', '/manifest.webmanifest']
+const CACHE = 'familyhub-shell-v3'
+const SHELL = [
+  '/',
+  '/manifest.webmanifest',
+  '/favicon.png',
+  '/apple-touch-icon.png',
+  '/familyhub-icon-192.png',
+  '/familyhub-icon-512.png',
+  '/familyhub-icon-maskable-512.png',
+]
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)))
   self.skipWaiting()

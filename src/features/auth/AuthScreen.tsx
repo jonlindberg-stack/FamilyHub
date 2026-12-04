@@ -28,7 +28,7 @@ export function AuthScreen({ busy, error, notice, invitation, invitedEmail, onLo
 
   return <main className="access-shell">
     <section className="access-aside">
-      <a className="brand access-brand" href="#home" aria-label="FamilyHub startsida"><span className="brand-mark"><span/><span/><span/><span/></span><span>family<span className="brand-light">hub</span></span></a>
+      <a className="brand access-brand" href="#home" aria-label="FamilyHub startsida"><img className="brand-mark" src="/familyhub-icon-512.png" alt="" /><span>family<span className="brand-light">hub</span></span></a>
       <div className="access-message"><span className="access-kicker">VARDAGEN, I SYNC</span><h1>Ett hem.<br/>Ett gemensamt flöde.</h1><p>Samla familjens planer, uppgifter och inköp på ett ställe.</p><div className="access-orbit"><span/><span/><span/><i/></div></div>
       <span className="access-footnote">En lugnare vardag börjar här.</span>
     </section>
