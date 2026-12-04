@@ -1,11 +1,14 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { AuthScreen } from './features/auth/AuthScreen'
 import { FamilyOnboarding } from './features/auth/FamilyOnboarding'
 import { FamilyManagement } from './features/family/FamilyManagement'
+import { ShoppingList } from './features/groceries/ShoppingList'
 import { InvitationJoin } from './features/family/InvitationJoin'
 import { friendlyError, loadAccount, type AccountSnapshot, type FamilySummary } from './lib/account'
-import { acceptInvitation, extractInvitationToken, previewInvitation, type InvitationPreview } from './lib/invitations'
+import { classifyInvitationAcceptError } from './lib/invitationAcceptError'
+import { acceptInvitation, acceptInvitationById, previewInvitation, type InvitationPreview } from './lib/invitations'
+import { captureInvitationFromUrl, clearInvitationFromUrl, extractInvitationId, extractInvitedEmail, extractInvitationToken, invitationAuthReturnUrl } from './lib/invitationUrl'
 import { supabase } from './lib/supabase'
 
 type IconName = 'home' | 'calendar' | 'check' | 'basket' | 'book' | 'settings' | 'plus' | 'arrow' | 'sun' | 'cloud' | 'clock' | 'more' | 'sparkle' | 'pin' | 'logout'
@@ -85,17 +88,29 @@ export default function App() {
   const [familyBusy, setFamilyBusy] = useState(false)
   const [familyError, setFamilyError] = useState('')
   const [activeFamilyId, setActiveFamilyId] = useState('')
+  const [invitationId, setInvitationId] = useState<string | null>(null)
+  const [invitedEmail, setInvitedEmail] = useState<string | null>(null)
   const [invitationToken, setInvitationToken] = useState<string | null>(null)
   const [invitationPreview, setInvitationPreview] = useState<InvitationPreview | null>(null)
   const [invitationLoading, setInvitationLoading] = useState(false)
   const [invitationBusy, setInvitationBusy] = useState(false)
   const [invitationError, setInvitationError] = useState('')
+  const [invitationRetryable, setInvitationRetryable] = useState(false)
+  const [invitationRetryCount, setInvitationRetryCount] = useState(0)
+  const [invitationLinkOpened, setInvitationLinkOpened] = useState(false)
+  const autoAcceptingInvitationId = useRef<string | null>(null)
 
   useEffect(() => {
-    const token = extractInvitationToken(window.location.hash)
-    if (token) {
-      setInvitationToken(token)
-      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`)
+    const captured = captureInvitationFromUrl(window.location.href)
+    if (captured.present) {
+      setInvitationLinkOpened(true)
+      setInvitationId(captured.invitationId)
+      setInvitedEmail(captured.invitedEmail)
+      setInvitationToken(captured.token)
+      if (captured.invalid) setInvitationError('Inbjudningslänken känns inte igen.')
+      if (captured.cleanedUrl !== `${window.location.pathname}${window.location.search}${window.location.hash}`) {
+        window.history.replaceState(window.history.state, '', captured.cleanedUrl)
+      }
     }
   }, [])
 
@@ -139,7 +154,7 @@ export default function App() {
   }, [session?.user.id])
 
   useEffect(() => {
-    if (!session || !invitationToken) { setInvitationPreview(null); return }
+    if (!session || !invitationToken || invitationId) { setInvitationPreview(null); return }
     let activeEffect = true
     setInvitationLoading(true); setInvitationError('')
     void previewInvitation(invitationToken).then(preview => {
@@ -148,7 +163,41 @@ export default function App() {
       if (activeEffect) setInvitationError(friendlyError(error, 'Inbjudan är ogiltig, utgången eller kräver en bekräftad e-postadress.'))
     }).finally(() => { if (activeEffect) setInvitationLoading(false) })
     return () => { activeEffect = false }
-  }, [session?.user.id, invitationToken])
+  }, [session?.user.id, invitationToken, invitationId])
+
+  useEffect(() => {
+    if (!session || !invitationId || accountBusy || !account || account.profile.id !== session.user.id) return
+    if (autoAcceptingInvitationId.current === invitationId) return
+    autoAcceptingInvitationId.current = invitationId
+    let activeEffect = true
+    setInvitationBusy(true); setInvitationError('')
+    void acceptInvitationById(invitationId).then(async accepted => {
+      if (!activeEffect) return
+      setInvitationId(null); setInvitedEmail(null)
+      setInvitationLinkOpened(false)
+      window.history.replaceState(window.history.state, '', clearInvitationFromUrl(window.location.href))
+      setActive('Översikt')
+      setInvitationBusy(false)
+      setInvitationRetryable(false)
+      setAccountBusy(true); setAccountError('')
+      try {
+        const snapshot = await loadAccount(session.user)
+        setAccount(snapshot); setActiveFamilyId(accepted.family_id)
+      } catch (error) {
+        setAccountError(friendlyError(error, 'Du har anslutits till familjen, men profilen kunde inte läsas in. Försök igen.'))
+      } finally {
+        setAccountBusy(false)
+      }
+    }).catch(error => {
+      if (activeEffect) {
+        autoAcceptingInvitationId.current = null
+        const failure = classifyInvitationAcceptError(error)
+        setInvitationRetryable(failure.retryable)
+        setInvitationError(failure.message)
+      }
+    }).finally(() => { if (activeEffect) setInvitationBusy(false) })
+    return () => { activeEffect = false }
+  }, [session?.user.id, accountBusy, account?.profile.id, invitationId, invitationRetryCount])
 
   useEffect(() => {
     if (!account?.families.length) { setActiveFamilyId(''); return }
@@ -182,11 +231,16 @@ export default function App() {
       const { data, error } = await supabase.auth.signUp({
         email,
         password,
-        options: { data: { display_name: displayName } },
+        options: {
+          data: { display_name: displayName },
+          ...(invitationId ? { emailRedirectTo: invitationAuthReturnUrl(window.location.origin, window.location.pathname, invitationId) } : {}),
+        },
       })
       if (error) setAuthError(friendlyError(error, 'Det gick inte att skapa kontot. Kontrollera uppgifterna och försök igen.'))
-      else if (data.session) setAuthNotice('Kontot är skapat. Nu kan du sätta upp er familj.')
-      else setAuthNotice('Kontot är registrerat. Kontrollera din e-post för att bekräfta adressen och logga sedan in.')
+      else if (data.session) setAuthNotice(invitationId ? 'Kontot är skapat. Vi ansluter dig till familjen…' : 'Kontot är skapat. Nu kan du sätta upp er familj.')
+      else setAuthNotice(invitationId
+        ? 'Kontot är registrerat. Bekräfta e-posten så ansluter vi dig automatiskt till familjen.'
+        : 'Kontot är registrerat. Kontrollera din e-post för att bekräfta adressen och logga sedan in.')
     } catch (error) {
       setAuthError(friendlyError(error, 'Kunde inte ansluta till FamilyHub. Försök igen.'))
     } finally { setAuthBusy(false) }
@@ -227,8 +281,12 @@ export default function App() {
 
   function useInvitation(linkOrToken: string) {
     const token = extractInvitationToken(linkOrToken)
-    if (!token) { setInvitationError('Länken känns inte igen. Klistra in hela inbjudningslänken.'); return }
-    setInvitationPreview(null); setInvitationError(''); setInvitationToken(token)
+    const id = extractInvitationId(linkOrToken)
+    if (!token && !id) { setInvitationError('Inbjudningslänken känns inte igen.'); return }
+    const email = id ? extractInvitedEmail(linkOrToken) : null
+    setInvitationLinkOpened(true); setInvitationPreview(null); setInvitationError(''); setInvitationRetryable(false); setInvitationToken(token); setInvitationId(id); setInvitedEmail(email)
+    const invitationFragment = id ? `invitation_id=${id}${email ? `&email=${encodeURIComponent(email)}` : ''}` : `invite=${token}`
+    window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}#${invitationFragment}`)
   }
 
   async function joinInvitation() {
@@ -238,18 +296,33 @@ export default function App() {
       const accepted = await acceptInvitation(invitationToken)
       const snapshot = await loadAccount(session.user)
       setAccount(snapshot); setActiveFamilyId(accepted.family_id); setInvitationToken(null); setInvitationPreview(null)
+      window.history.replaceState(window.history.state, '', clearInvitationFromUrl(window.location.href))
       setActive('Översikt')
     } catch (error) {
       setInvitationError(friendlyError(error, 'Inbjudan kunde inte accepteras. Kontrollera att din e-postadress är bekräftad.'))
     } finally { setInvitationBusy(false) }
   }
 
-  const clearInvitation = () => { setInvitationToken(null); setInvitationPreview(null); setInvitationError('') }
+  const clearInvitation = () => {
+    autoAcceptingInvitationId.current = null
+    setInvitationId(null); setInvitedEmail(null); setInvitationToken(null); setInvitationPreview(null); setInvitationError(''); setInvitationRetryable(false); setInvitationLinkOpened(false)
+    window.history.replaceState(window.history.state, '', clearInvitationFromUrl(window.location.href))
+  }
+
+  function retryInvitationAcceptance() {
+    autoAcceptingInvitationId.current = null
+    setInvitationError(''); setInvitationRetryable(false)
+    setInvitationRetryCount(count => count + 1)
+  }
 
   if (authLoading) return <main className="screen-state"><span className="screen-spinner"/><p>Kontrollerar din inloggning…</p></main>
-  if (!session) return <AuthScreen busy={authBusy} error={authError} notice={authNotice} onLogin={signIn} onSignup={signUp}/>
+  if (invitationLinkOpened && !invitationId && !invitationToken && invitationError) return <InvitationJoin preview={null} loading={false} busy={false} error={invitationError} onAccept={() => undefined} onCancel={clearInvitation}/>
+  if (!session) return <AuthScreen busy={authBusy} error={authError || invitationError} notice={authNotice} invitation={invitationLinkOpened} invitedEmail={invitedEmail} onLogin={signIn} onSignup={signUp}/>
   if (accountBusy) return <main className="screen-state"><span className="screen-spinner"/><p>Hämtar din familj…</p></main>
   if (accountError || !account) return <main className="screen-state"><div className="state-card"><span className="panel-overline">FAMILYHUB</span><h1>Vi kunde inte läsa din profil</h1><p>{accountError || 'Något gick fel. Försök igen.'}</p><div className="state-actions"><button className="button button-dark" onClick={retryAccountLoad}>Försök igen</button><button className="text-action" onClick={signOut}>Logga ut</button></div></div></main>
+  if (invitationId) return invitationBusy || !invitationError
+    ? <main className="screen-state"><span className="screen-spinner"/><p>Ansluter dig till familjen…</p></main>
+    : <main className="screen-state"><section className="state-card"><span className="panel-overline">FAMILYHUB · INBJUDAN</span><h1>Vi kunde inte ansluta dig</h1><p>{invitationError}</p><div className="state-actions">{invitationRetryable && <button className="button button-dark" onClick={retryInvitationAcceptance}>Försök igen</button>}<button className={invitationRetryable ? 'text-action' : 'button button-dark'} onClick={clearInvitation}>Till FamilyHub</button><button className="text-action" onClick={signOut}>Logga ut</button></div></section></main>
   if (invitationToken) return <InvitationJoin preview={invitationPreview} loading={invitationLoading} busy={invitationBusy} error={invitationError} onAccept={() => void joinInvitation()} onCancel={clearInvitation}/>
   if (!account.families.length) return <FamilyOnboarding displayName={account.profile.display_name} busy={familyBusy} error={familyError} signOutError={authError} onCreateFamily={createFamily} onUseInvitation={useInvitation} onSignOut={signOut}/>
 
@@ -315,15 +388,15 @@ export default function App() {
       <a className="brand" href="#home" aria-label="FamilyHub, startsida"><span className="brand-mark"><span/><span/><span/><span/></span><span>family<span className="brand-light">hub</span></span></a>
       <div className="workspace-label">ERT HEM</div>
       <nav className="nav-list" aria-label="Huvudmeny">{navItems.map(item => <button key={item.label} className={`nav-item ${active === item.label ? 'selected' : ''}`} onClick={() => setActive(item.label)}><Icon name={item.icon}/><span>{item.label}</span>{item.label === 'Inköpslista' && <span className="nav-count">4</span>}</button>)}</nav>
-      <div className="sidebar-bottom"><button className={`nav-item ${isFamilyManagement ? 'selected' : ''}`} onClick={() => setActive('Familj')}><Icon name="settings"/><span>Familj</span></button><div className="family-card"><div className="family-avatars"><span className="avatar av-blue">{profileInitial}</span></div><div className="family-select-wrap"><select aria-label="Välj familj" value={activeFamily.id} onChange={event => setActiveFamilyId(event.target.value)}>{account.families.map(family => <option key={family.id} value={family.id}>{family.name}</option>)}</select><small>{account.families.length > 1 ? `${account.families.length} familjer` : 'Din familj'}</small></div><Icon name="more" size={17}/></div><div className="profile-row"><div className="avatar profile-avatar">{profileInitial}</div><div><strong>{account.profile.display_name}</strong><small>{activeFamily.role === 'admin' ? 'Familjeadmin' : activeFamily.role === 'child' ? 'Barn' : 'Familjemedlem'}</small></div><button aria-label="Logga ut" title="Logga ut" onClick={signOut} className="icon-button"><Icon name="logout" size={17}/></button></div></div>
+      <div className="sidebar-bottom"><button className={`nav-item ${isFamilyManagement ? 'selected' : ''}`} onClick={() => setActive('Familj')}><Icon name="settings"/><span>Familjemedlemmar</span></button><div className="profile-row"><div className="avatar profile-avatar">{profileInitial}</div><div><strong>{account.profile.display_name}</strong><small>{activeFamily.role === 'admin' ? 'Familjeadmin' : activeFamily.role === 'child' ? 'Barn' : 'Familjemedlem'}</small></div><button aria-label="Logga ut" title="Logga ut" onClick={signOut} className="icon-button"><Icon name="logout" size={17}/></button></div></div>
     </aside>
 
     <main className="main-area">
       <header className="topbar"><div className="mobile-brand"><span className="brand-mark"><span/><span/><span/><span/></span> family<span className="brand-light">hub</span></div><div className="breadcrumb">{activeFamily.name} <span>/</span> <b>{active}</b></div><div className="top-actions"><div className="today-pill"><Icon name="calendar" size={16}/> <span>{dateLong}</span></div><div className="weather-wrap"><button className="weather-pill" onClick={() => setLocationOpen(!locationOpen)} aria-expanded={locationOpen} aria-label="Väder och platsinställningar">{weatherBusy ? <span className="weather-spinner"/> : <Icon name={weather && weather.code <= 3 ? 'sun' : 'cloud'} size={18}/>}<span>{weather ? `${weather.temperature}°` : 'Väder'} <small>{weatherBusy ? 'Hämtar…' : weather?.location ?? 'Ange plats'}</small></span></button>{locationOpen && <div className="location-popover"><div className="location-popover-title"><Icon name="pin" size={16}/><b>Väder och plats</b></div><p>{weatherError || locationHint || (weather ? `Väder för ${weather.location}.` : 'Använd din plats eller välj en ort för lokalt väder.')}</p>{weather && <div className="weather-detail">{weatherDescription(weather.code)} <strong>{weather.temperature}°C</strong></div>}<button className="location-button" onClick={useDeviceLocation} disabled={locationBusy}><Icon name="pin" size={15}/>{locationBusy ? 'Hämtar plats…' : 'Använd min plats'}</button><form onSubmit={event => { event.preventDefault(); void findCityWeather(locationDraft) }}><label htmlFor="location-input">Eller ange ort</label><div className="location-form"><input id="location-input" value={locationDraft} onChange={event => setLocationDraft(event.target.value)} placeholder="Sök efter en ort"/><button type="submit" disabled={locationBusy || !locationDraft.trim()} aria-label="Sök ort"><Icon name="arrow" size={16}/></button></div></form></div>}</div><div className="avatar profile-avatar top-profile">{profileInitial}</div><button className="icon-button top-logout" aria-label="Logga ut" title="Logga ut" onClick={signOut}><Icon name="logout" size={17}/></button></div></header>
       {authError && <div className="session-alert" role="alert">{authError}<button onClick={() => setAuthError('')} aria-label="Stäng meddelande">×</button></div>}
-      {isFamilyManagement ? <FamilyManagement familyId={activeFamily.id} familyName={activeFamily.name} currentUserId={session.user.id} isAdmin={activeFamily.role === 'admin'} onUseInvitation={useInvitation}/> : <div className="content-wrap">
+      {isFamilyManagement ? <FamilyManagement familyId={activeFamily.id} familyName={activeFamily.name} currentUserId={session.user.id} isAdmin={activeFamily.role === 'admin'} onUseInvitation={useInvitation}/> : active === 'Inköpslista' ? <ShoppingList key={activeFamily.id} familyId={activeFamily.id} familyName={activeFamily.name} userId={session.user.id}/> : <div className="content-wrap">
         <section className="welcome-row"><div><div className="eyebrow">{dateLong.toLocaleUpperCase('sv-SE')} <span className="eyebrow-dot">·</span> {activeFamily.name.toLocaleUpperCase('sv-SE')}</div><h1>God morgon, {greetingName} <span className="wave">✳</span></h1><p>Här är familjens planer för dagen.</p></div><button className="button button-dark" onClick={() => setNewItem(true)}><Icon name="plus" size={18}/> Lägg till på dagen</button></section>
-        <section className="summary-grid" aria-label="Familjens översikt"><article className="summary-card"><div className="summary-top"><span className="summary-icon icon-blue"><Icon name="calendar"/></span><span className="summary-kicker">IDAG</span></div><strong className="summary-number">3 <small>händelser</small></strong><div className="summary-footer">Familjens dag, samlad</div></article><article className="summary-card"><div className="summary-top"><span className="summary-icon icon-cyan"><Icon name="check"/></span><span className="summary-kicker">TILLSAMMANS</span></div><strong className="summary-number">{tasks.filter(task => task.done).length} <small>av {tasks.length} uppgifter</small></strong><div className="progress-track"><span style={{ width: `${tasks.filter(task => task.done).length / tasks.length * 100}%` }}/></div><div className="summary-footer">Små saker, gjorda tillsammans</div></article><article className="summary-card grocery-card"><div className="summary-top"><span className="summary-icon icon-indigo"><Icon name="basket"/></span><span className="summary-kicker">INKÖP</span></div><strong className="summary-number">4 <small>varor</small></strong><div className="summary-footer">Nästa handling <b>Idag, 17:30</b><span className="summary-arrow"><Icon name="arrow" size={16}/></span></div></article></section>
+        <section className="summary-grid" aria-label="Familjens översikt"><article className="summary-card"><div className="summary-top"><span className="summary-icon icon-blue"><Icon name="calendar"/></span><span className="summary-kicker">IDAG</span></div><strong className="summary-number">3 <small>händelser</small></strong><div className="summary-footer">Familjens dag, samlad</div></article><article className="summary-card"><div className="summary-top"><span className="summary-icon icon-cyan"><Icon name="check"/></span><span className="summary-kicker">TILLSAMMANS</span></div><strong className="summary-number">{tasks.filter(task => task.done).length} <small>av {tasks.length} uppgifter</small></strong><div className="progress-track"><span style={{ width: `${tasks.filter(task => task.done).length / tasks.length * 100}%` }}/></div><div className="summary-footer">Små saker, gjorda tillsammans</div></article><button className="summary-card grocery-card grocery-link" onClick={() => setActive('Inköpslista')}><div className="summary-top"><span className="summary-icon icon-indigo"><Icon name="basket"/></span><span className="summary-kicker">INKÖP</span></div><strong className="summary-number">Öppna <small>inköpslistan</small></strong><div className="summary-footer">Familjens gemensamma lista<span className="summary-arrow"><Icon name="arrow" size={16}/></span></div></button></section>
 
         <section className="dashboard-grid"><div className="panel agenda-panel"><div className="panel-heading"><div><div className="panel-overline">DAGENS PLAN</div><h2>Dagens agenda</h2></div><button className="text-action" onClick={() => setActive('Kalender')}>Hela kalendern <Icon name="arrow" size={15}/></button></div><div className="agenda-date"><span className="date-square"><b>{weekdayShort}</b><strong>{dayNumber}</strong></span><span><b>{dayName.charAt(0).toUpperCase() + dayName.slice(1)}</b><small>{dateShort} · Idag</small></span><span className="agenda-weather">{weather && <><Icon name={weather.code <= 3 ? 'sun' : 'cloud'} size={16}/> {weather.temperature}°</>}</span></div><div className="event-list">{events.map(event => <div className="event-row" key={event.title}><time>{event.time}</time><span className={`event-marker ${event.color}`}/><div className={`event-icon ${event.color}`}>{event.icon}</div><div className="event-info"><b>{event.title}</b><small>Familjens kalender</small></div><button aria-label={`Fler alternativ för ${event.title}`} className="icon-button event-more"><Icon name="more" size={18}/></button></div>)}</div><button className="agenda-add" onClick={() => setActive('Kalender')}><Icon name="plus" size={16}/> Lägg till händelse</button></div>
 
@@ -333,7 +406,7 @@ export default function App() {
         <footer className="page-footer"><span>För vardagens små ögonblick.</span><span>FamilyHub <b>·</b> {activeFamily.name}</span></footer>
       </div>}
     </main>
-    <nav className="mobile-nav" aria-label="Mobilmeny">{navItems.slice(0, 4).map(item => <button key={item.label} onClick={() => setActive(item.label)} className={active === item.label ? 'mobile-active' : ''}><Icon name={item.icon} size={20}/><span>{item.label}</span></button>)}<button onClick={() => setActive('Familj')} className={active === 'Familj' ? 'mobile-active' : ''}><Icon name="settings" size={20}/><span>Familj</span></button></nav>
+    <nav className="mobile-nav" aria-label="Mobilmeny">{navItems.slice(0, 4).map(item => <button key={item.label} onClick={() => setActive(item.label)} className={active === item.label ? 'mobile-active' : ''}><Icon name={item.icon} size={20}/><span>{item.label}</span></button>)}<button onClick={() => setActive('Familj')} className={active === 'Familj' ? 'mobile-active' : ''}><Icon name="settings" size={20}/><span>Familjemedlemmar</span></button></nav>
     {newItem && <div className="modal-backdrop" onClick={() => setNewItem(false)}><form className="quick-modal" onSubmit={event => { event.preventDefault(); addTask() }} onClick={event => event.stopPropagation()}><button type="button" className="modal-close" onClick={() => setNewItem(false)}>×</button><span className="panel-overline">ALLA HJÄLPS ÅT</span><h2>Lägg till en uppgift</h2><p>Samla familjen kring allt som behöver göras.</p><input autoFocus value={draft} onChange={event => setDraft(event.target.value)} placeholder="Vad behöver göras?"/><button className="button button-dark" type="submit"><Icon name="plus" size={17}/> Lägg till uppgift</button></form></div>}
   </div>
 }

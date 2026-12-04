@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 
 type AuthMode = 'login' | 'signup'
 
@@ -6,15 +6,19 @@ type AuthScreenProps = {
   busy: boolean
   error: string
   notice: string
+  invitation: boolean
+  invitedEmail: string | null
   onLogin: (email: string, password: string) => Promise<void>
   onSignup: (email: string, password: string, displayName: string) => Promise<void>
 }
 
-export function AuthScreen({ busy, error, notice, onLogin, onSignup }: AuthScreenProps) {
-  const [mode, setMode] = useState<AuthMode>('login')
+export function AuthScreen({ busy, error, notice, invitation, invitedEmail, onLogin, onSignup }: AuthScreenProps) {
+  const [mode, setMode] = useState<AuthMode>(invitation ? 'signup' : 'login')
   const [displayName, setDisplayName] = useState('')
-  const [email, setEmail] = useState('')
+  const [email, setEmail] = useState(invitedEmail ?? '')
   const [password, setPassword] = useState('')
+
+  useEffect(() => { if (invitedEmail) setEmail(invitedEmail) }, [invitedEmail])
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -34,14 +38,14 @@ export function AuthScreen({ busy, error, notice, onLogin, onSignup }: AuthScree
           <button type="button" role="tab" aria-selected={mode === 'login'} className={mode === 'login' ? 'active' : ''} onClick={() => setMode('login')}>Logga in</button>
           <button type="button" role="tab" aria-selected={mode === 'signup'} className={mode === 'signup' ? 'active' : ''} onClick={() => setMode('signup')}>Skapa konto</button>
         </div>
-        <span className="panel-overline">FAMILYHUB · FAMILJENS NAV</span>
-        <h2>{mode === 'login' ? 'Välkommen tillbaka' : 'Börja med ditt konto'}</h2>
-        <p className="access-subtitle">{mode === 'login' ? 'Logga in för att komma till familjens översikt.' : 'Skapa ett konto. Sedan sätter ni upp er familj tillsammans.'}</p>
+        <span className="panel-overline">{invitation ? 'FAMILYHUB · FAMILJEINBJUDAN' : 'FAMILYHUB · FAMILJENS NAV'}</span>
+        <h2>{invitation ? mode === 'login' ? 'Logga in för att fortsätta' : 'Du har blivit inbjuden' : mode === 'login' ? 'Välkommen tillbaka' : 'Börja med ditt konto'}</h2>
+        <p className="access-subtitle">{invitation ? 'Skapa ett konto eller logga in. När e-posten är bekräftad ansluter vi dig automatiskt till familjen.' : mode === 'login' ? 'Logga in för att komma till familjens översikt.' : 'Skapa ett konto. Sedan sätter ni upp er familj tillsammans.'}</p>
         {error && <div className="form-alert form-error" role="alert">{error}</div>}
         {notice && <div className="form-alert form-notice" role="status">{notice}</div>}
         <form className="access-form" onSubmit={submit}>
           {mode === 'signup' && <label>Namn<input autoComplete="name" value={displayName} onChange={event => setDisplayName(event.target.value)} placeholder="Ditt namn" required maxLength={120}/></label>}
-          <label>E-postadress<input type="email" autoComplete="email" value={email} onChange={event => setEmail(event.target.value)} placeholder="namn@exempel.se" required/></label>
+          <label>{invitedEmail ? 'E-postadress för inbjudan' : 'E-postadress'}<input type="email" autoComplete="email" value={email} onChange={event => setEmail(event.target.value)} placeholder="namn@exempel.se" required readOnly={Boolean(invitedEmail)}/></label>
           <label>Lösenord<input type="password" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} value={password} onChange={event => setPassword(event.target.value)} placeholder="Minst 6 tecken" required minLength={6}/></label>
           <button className="button button-dark access-submit" type="submit" disabled={busy}>{busy ? 'Arbetar…' : mode === 'login' ? 'Logga in' : 'Skapa konto'}<span aria-hidden="true">→</span></button>
         </form>

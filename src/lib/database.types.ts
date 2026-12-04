@@ -40,6 +40,11 @@ export type Database = {
         { id?: string; list_id: string; name: string; quantity?: string | null; is_completed?: boolean; added_by?: string | null; created_at?: string },
         { id?: string; list_id?: string; name?: string; quantity?: string | null; is_completed?: boolean; added_by?: string | null; created_at?: string }
       >
+      grocery_item_history: TableShape<
+        { id: string; family_id: string; grocery_item_id: string | null; event_type: 'added' | 'purchased'; product_name: string; quantity: string | null; occurred_at: string },
+        { id?: string; family_id: string; grocery_item_id?: string | null; event_type: 'added' | 'purchased'; product_name: string; quantity?: string | null; occurred_at?: string },
+        { id?: string; family_id?: string; grocery_item_id?: string | null; event_type?: 'added' | 'purchased'; product_name?: string; quantity?: string | null; occurred_at?: string }
+      >
     }
     Views: Record<string, never>
     Functions: {
@@ -51,7 +56,7 @@ export type Database = {
       list_family_invitations: { Args: { p_family_id: string }; Returns: { invitation_id: string; invited_email: string | null; status: string; expires_at: string; created_at: string; accepted_at: string | null }[] }
       revoke_family_invitation: { Args: { p_invitation_id: string }; Returns: undefined }
       preview_family_invitation: { Args: { invitation_token: string }; Returns: { family_name: string; expires_at: string }[] }
-      accept_family_invitation: { Args: { invitation_token: string }; Returns: { family_id: string; family_name: string; member_id: string }[] }
+      accept_family_invitation: { Args: { invitation_token?: string | null; p_invitation_id?: string | null }; Returns: { family_id: string; family_name: string; member_id: string }[] }
     }
     Enums: Record<string, never>
     CompositeTypes: Record<string, never>
