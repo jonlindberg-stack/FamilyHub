@@ -45,6 +45,11 @@ export type Database = {
         { id?: string; family_id: string; grocery_item_id?: string | null; event_type: 'added' | 'purchased'; product_name: string; quantity?: string | null; occurred_at?: string },
         { id?: string; family_id?: string; grocery_item_id?: string | null; event_type?: 'added' | 'purchased'; product_name?: string; quantity?: string | null; occurred_at?: string }
       >
+      grocery_forecast_dismissals: TableShape<
+        { id: string; family_id: string; product_name: string; normalized_product_key: string; dismissed_after_purchase_at: string },
+        { id?: string; family_id: string; product_name: string; normalized_product_key?: never; dismissed_after_purchase_at: string },
+        { id?: string; family_id?: string; product_name?: string; normalized_product_key?: never; dismissed_after_purchase_at?: string }
+      >
     }
     Views: Record<string, never>
     Functions: {
@@ -57,6 +62,7 @@ export type Database = {
       revoke_family_invitation: { Args: { p_invitation_id: string }; Returns: undefined }
       preview_family_invitation: { Args: { invitation_token: string }; Returns: { family_name: string; expires_at: string }[] }
       accept_family_invitation: { Args: { invitation_token?: string | null; p_invitation_id?: string | null }; Returns: { family_id: string; family_name: string; member_id: string }[] }
+      upsert_grocery_forecast_dismissal: { Args: { p_family_id: string; p_product_name: string; p_dismissed_after_purchase_at: string }; Returns: Database['public']['Tables']['grocery_forecast_dismissals']['Row'][] }
     }
     Enums: Record<string, never>
     CompositeTypes: Record<string, never>

@@ -12,6 +12,7 @@ import { captureInvitationFromUrl, clearInvitationFromUrl, extractInvitationId, 
 import { supabase } from './lib/supabase'
 import { shoppingList } from './lib/shoppingListApi'
 import { GROCERY_LIST_SYNC_EVENT, subscribeToFamilyGroceryList, subscribeToGroceryList } from './lib/groceryListRealtime'
+import { getDashboardGreetingForHour } from './lib/dashboardGreeting'
 
 type IconName = 'home' | 'calendar' | 'check' | 'basket' | 'book' | 'settings' | 'plus' | 'arrow' | 'sun' | 'cloud' | 'clock' | 'more' | 'sparkle' | 'pin' | 'logout'
 
@@ -38,16 +39,9 @@ const navItems: { icon: IconName; label: string }[] = [
   { icon: 'home', label: 'Översikt' }, { icon: 'calendar', label: 'Kalender' },
   { icon: 'check', label: 'Uppgifter' }, { icon: 'basket', label: 'Inköpslista' }, { icon: 'book', label: 'Recept' },
 ]
-const events = [
-  { time: '09:30', title: 'Lämning på skolan', color: 'blue', icon: '↗' },
-  { time: '15:00', title: 'Pianolektion', color: 'cyan', icon: '♫' },
-  { time: '17:30', title: 'Handla mat', color: 'indigo', icon: '⌂' },
-]
-const initialTasks = [
-  { id: 1, title: 'Vattna växterna', meta: 'Idag · Vardagsrummet', done: false },
-  { id: 2, title: 'Ta ut återvinningen', meta: 'Idag · Före 18:00', done: false },
-  { id: 3, title: 'Packa badväskorna', meta: 'Imorgon · På morgonen', done: true },
-]
+const events: { time: string; title: string; color: string; icon: string }[] = []
+type DashboardTask = { id: number; title: string; meta: string; done: boolean }
+const initialTasks: DashboardTask[] = []
 
 type Weather = { temperature: number; code: number; location: string }
 type Coordinates = { latitude: number; longitude: number }
@@ -73,6 +67,7 @@ export default function App() {
   const [newItem, setNewItem] = useState(false)
   const [draft, setDraft] = useState('')
   const [weather, setWeather] = useState<Weather | null>(null)
+  const [dashboardGreeting, setDashboardGreeting] = useState(() => getDashboardGreetingForHour(new Date().getHours()))
   const [weatherBusy, setWeatherBusy] = useState(false)
   const [weatherError, setWeatherError] = useState('')
   const [locationOpen, setLocationOpen] = useState(false)
@@ -120,6 +115,19 @@ export default function App() {
     if (familyId !== resolvedFamilyIdRef.current) return
     setRealtimeList(current => current?.familyId === familyId && current.listId === listId ? current : { familyId, listId })
   }, [])
+
+  const dashboardIsOpen = Boolean(session && account?.families.length && active !== 'Familj' && active !== navItems[3].label)
+
+  useEffect(() => {
+    if (!dashboardIsOpen) return
+    const updateGreeting = () => setDashboardGreeting(getDashboardGreetingForHour(new Date().getHours()))
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') updateGreeting()
+    }
+    updateGreeting()
+    document.addEventListener('visibilitychange', handleVisibility)
+    return () => document.removeEventListener('visibilitychange', handleVisibility)
+  }, [dashboardIsOpen])
 
   useEffect(() => {
     const captured = captureInvitationFromUrl(window.location.href)
@@ -521,20 +529,36 @@ export default function App() {
     <aside className="sidebar">
       <a className="brand" href="#home" aria-label="FamilyHub, startsida"><span className="brand-mark"><span/><span/><span/><span/></span><span>family<span className="brand-light">hub</span></span></a>
       <div className="workspace-label">ERT HEM</div>
-      <nav className="nav-list" aria-label="Huvudmeny">{navItems.map(item => <button key={item.label} className={`nav-item ${active === item.label ? 'selected' : ''}`} onClick={() => setActive(item.label)}><Icon name={item.icon}/><span>{item.label}</span>{item.label === 'Inköpslista' && visiblePendingItemCount !== null && visiblePendingItemCount > 0 && <span className="nav-count">{visiblePendingItemCount}</span>}</button>)}</nav>
-      <div className="sidebar-bottom"><button className={`nav-item ${isFamilyManagement ? 'selected' : ''}`} onClick={() => setActive('Familj')}><Icon name="settings"/><span>Familjemedlemmar</span></button><div className="profile-row"><div className="avatar profile-avatar">{profileInitial}</div><div><strong>{account.profile.display_name}</strong><small>{activeFamily.role === 'admin' ? 'Familjeadmin' : activeFamily.role === 'child' ? 'Barn' : 'Familjemedlem'}</small></div><button aria-label="Logga ut" title="Logga ut" onClick={signOut} className="icon-button"><Icon name="logout" size={17}/></button></div></div>
+      <nav className="nav-list" aria-label="Huvudmeny">{navItems.map(item => <button key={item.label} aria-label={item.label === 'Inköpslista' && visiblePendingItemCount !== null ? `${item.label}, ${visiblePendingItemCount} varor` : item.label} title={item.label} className={`nav-item ${active === item.label ? 'selected' : ''}`} onClick={() => setActive(item.label)}><Icon name={item.icon}/><span>{item.label}</span>{item.label === 'Inköpslista' && visiblePendingItemCount !== null && visiblePendingItemCount > 0 && <span className="nav-count">{visiblePendingItemCount}</span>}</button>)}</nav>
+      <div className="sidebar-bottom"><button aria-label="Familjemedlemmar" title="Familjemedlemmar" className={`nav-item ${isFamilyManagement ? 'selected' : ''}`} onClick={() => setActive('Familj')}><Icon name="settings"/><span>Familjemedlemmar</span></button><div className="profile-row"><div className="avatar profile-avatar">{profileInitial}</div><div><strong>{account.profile.display_name}</strong><small>{activeFamily.role === 'admin' ? 'Familjeadmin' : activeFamily.role === 'child' ? 'Barn' : 'Familjemedlem'}</small></div><button aria-label="Logga ut" title="Logga ut" onClick={signOut} className="icon-button"><Icon name="logout" size={17}/></button></div></div>
     </aside>
 
     <main className="main-area">
       <header className="topbar"><div className="mobile-brand"><span className="brand-mark"><span/><span/><span/><span/></span> family<span className="brand-light">hub</span></div><div className="breadcrumb">{activeFamily.name} <span>/</span> <b>{active}</b></div><div className="top-actions"><div className="today-pill"><Icon name="calendar" size={16}/> <span>{dateLong}</span></div><div className="weather-wrap"><button className="weather-pill" onClick={() => setLocationOpen(!locationOpen)} aria-expanded={locationOpen} aria-label="Väder och platsinställningar">{weatherBusy ? <span className="weather-spinner"/> : <Icon name={weather && weather.code <= 3 ? 'sun' : 'cloud'} size={18}/>}<span>{weather ? `${weather.temperature}°` : 'Väder'} <small>{weatherBusy ? 'Hämtar…' : weather?.location ?? 'Ange plats'}</small></span></button>{locationOpen && <div className="location-popover"><div className="location-popover-title"><Icon name="pin" size={16}/><b>Väder och plats</b></div><p>{weatherError || locationHint || (weather ? `Väder för ${weather.location}.` : 'Använd din plats eller välj en ort för lokalt väder.')}</p>{weather && <div className="weather-detail">{weatherDescription(weather.code)} <strong>{weather.temperature}°C</strong></div>}<button className="location-button" onClick={useDeviceLocation} disabled={locationBusy}><Icon name="pin" size={15}/>{locationBusy ? 'Hämtar plats…' : 'Använd min plats'}</button><form onSubmit={event => { event.preventDefault(); void findCityWeather(locationDraft) }}><label htmlFor="location-input">Eller ange ort</label><div className="location-form"><input id="location-input" value={locationDraft} onChange={event => setLocationDraft(event.target.value)} placeholder="Sök efter en ort"/><button type="submit" disabled={locationBusy || !locationDraft.trim()} aria-label="Sök ort"><Icon name="arrow" size={16}/></button></div></form></div>}</div><div className="avatar profile-avatar top-profile">{profileInitial}</div><button className="icon-button top-logout" aria-label="Logga ut" title="Logga ut" onClick={signOut}><Icon name="logout" size={17}/></button></div></header>
       {authError && <div className="session-alert" role="alert">{authError}<button onClick={() => setAuthError('')} aria-label="Stäng meddelande">×</button></div>}
       {isFamilyManagement ? <FamilyManagement familyId={activeFamily.id} familyName={activeFamily.name} currentUserId={session.user.id} isAdmin={activeFamily.role === 'admin'} onUseInvitation={useInvitation}/> : active === 'Inköpslista' ? <ShoppingList key={activeFamily.id} familyId={activeFamily.id} familyName={activeFamily.name} userId={session.user.id} onPendingCountChange={reportPendingCount} onListReady={reportListReady}/> : <div className="content-wrap">
-        <section className="welcome-row"><div><div className="eyebrow">{dateLong.toLocaleUpperCase('sv-SE')} <span className="eyebrow-dot">·</span> {activeFamily.name.toLocaleUpperCase('sv-SE')}</div><h1>God morgon, {greetingName} <span className="wave">✳</span></h1><p>Här är familjens planer för dagen.</p></div><button className="button button-dark" onClick={() => setNewItem(true)}><Icon name="plus" size={18}/> Lägg till på dagen</button></section>
-        <section className="summary-grid" aria-label="Familjens översikt"><article className="summary-card"><div className="summary-top"><span className="summary-icon icon-blue"><Icon name="calendar"/></span><span className="summary-kicker">IDAG</span></div><strong className="summary-number">3 <small>händelser</small></strong><div className="summary-footer">Familjens dag, samlad</div></article><article className="summary-card"><div className="summary-top"><span className="summary-icon icon-cyan"><Icon name="check"/></span><span className="summary-kicker">TILLSAMMANS</span></div><strong className="summary-number">{tasks.filter(task => task.done).length} <small>av {tasks.length} uppgifter</small></strong><div className="progress-track"><span style={{ width: `${tasks.filter(task => task.done).length / tasks.length * 100}%` }}/></div><div className="summary-footer">Små saker, gjorda tillsammans</div></article><button className="summary-card grocery-card grocery-link" onClick={() => setActive('Inköpslista')}><div className="summary-top"><span className="summary-icon icon-indigo"><Icon name="basket"/></span><span className="summary-kicker">INKÖP</span></div><strong className="summary-number">Öppna <small>inköpslistan</small></strong><div className="summary-footer">Familjens gemensamma lista<span className="summary-arrow"><Icon name="arrow" size={16}/></span></div></button></section>
+        <section className="welcome-row"><div><div className="eyebrow">{dateLong.toLocaleUpperCase('sv-SE')} <span className="eyebrow-dot">·</span> {activeFamily.name.toLocaleUpperCase('sv-SE')}</div><h1>{dashboardGreeting}, {greetingName} <span className="wave">✳</span></h1><p>Här är familjens planer för dagen.</p></div><button className="button button-dark" onClick={() => setNewItem(true)}><Icon name="plus" size={18}/> Lägg till på dagen</button></section>
+        <section className="summary-grid" aria-label="Familjens översikt">
+          <article className="summary-card">
+            <div className="summary-top"><span className="summary-icon icon-blue"><Icon name="calendar"/></span><span className="summary-kicker">IDAG</span></div>
+            <strong className="summary-number">Dagens agenda</strong>
+            <div className="summary-footer">Familjens planer, samlade</div>
+          </article>
+          <article className="summary-card">
+            <div className="summary-top"><span className="summary-icon icon-cyan"><Icon name="check"/></span><span className="summary-kicker">TILLSAMMANS</span></div>
+            <strong className="summary-number">Familjeuppgifter</strong>
+            <div className="summary-footer">Små saker, gjorda tillsammans</div>
+          </article>
+          <button className="summary-card grocery-card grocery-link" aria-label={visiblePendingItemCount === null ? 'Inköpslistan' : `${visiblePendingItemCount} varor i inköpslistan`} onClick={() => setActive('Inköpslista')}>
+            <div className="summary-top"><span className="summary-icon icon-indigo"><Icon name="basket"/></span><span className="summary-kicker">INKÖP</span></div>
+            <strong className="summary-number">{visiblePendingItemCount === null ? 'Inköpslistan' : `${visiblePendingItemCount} ${visiblePendingItemCount === 1 ? 'vara' : 'varor'} i inköpslistan`}</strong>
+            <div className="summary-footer">Familjens gemensamma inköpslista</div>
+          </button>
+        </section>
 
-        <section className="dashboard-grid"><div className="panel agenda-panel"><div className="panel-heading"><div><div className="panel-overline">DAGENS PLAN</div><h2>Dagens agenda</h2></div><button className="text-action" onClick={() => setActive('Kalender')}>Hela kalendern <Icon name="arrow" size={15}/></button></div><div className="agenda-date"><span className="date-square"><b>{weekdayShort}</b><strong>{dayNumber}</strong></span><span><b>{dayName.charAt(0).toUpperCase() + dayName.slice(1)}</b><small>{dateShort} · Idag</small></span><span className="agenda-weather">{weather && <><Icon name={weather.code <= 3 ? 'sun' : 'cloud'} size={16}/> {weather.temperature}°</>}</span></div><div className="event-list">{events.map(event => <div className="event-row" key={event.title}><time>{event.time}</time><span className={`event-marker ${event.color}`}/><div className={`event-icon ${event.color}`}>{event.icon}</div><div className="event-info"><b>{event.title}</b><small>Familjens kalender</small></div><button aria-label={`Fler alternativ för ${event.title}`} className="icon-button event-more"><Icon name="more" size={18}/></button></div>)}</div><button className="agenda-add" onClick={() => setActive('Kalender')}><Icon name="plus" size={16}/> Lägg till händelse</button></div>
+        <section className="dashboard-grid"><div className="panel agenda-panel"><div className="panel-heading"><div><div className="panel-overline">DAGENS PLAN</div><h2>Dagens agenda</h2></div><button className="text-action" onClick={() => setActive('Kalender')}>Hela kalendern <Icon name="arrow" size={15}/></button></div><div className="agenda-date"><span className="date-square"><b>{weekdayShort}</b><strong>{dayNumber}</strong></span><span><b>{dayName.charAt(0).toUpperCase() + dayName.slice(1)}</b><small>{dateShort} · Idag</small></span><span className="agenda-weather">{weather && <><Icon name={weather.code <= 3 ? 'sun' : 'cloud'} size={16}/> {weather.temperature}°</>}</span></div><div className="event-list">{events.length ? events.map(event => <div className={'event-row ' + event.color} key={event.title}><time>{event.time}</time><span className={'event-marker ' + event.color}/><div className={'event-icon ' + event.color}>{event.icon}</div><div className="event-info"><b>{event.title}</b><small>Familjens kalender</small></div><button aria-label={'Fler alternativ för ' + event.title} className="icon-button event-more"><Icon name="more" size={18}/></button></div>) : <p className="agenda-empty">Inga planerade händelser ännu.</p>}</div><button className="agenda-add" onClick={() => setActive('Kalender')}><Icon name="plus" size={16}/> Lägg till händelse</button></div>
 
-        <div className="right-column"><div className="panel tasks-panel"><div className="panel-heading"><div><div className="panel-overline">SMÅ SAKER, GJORDA</div><h2>Familjeuppgifter <span className="heading-count">{tasks.filter(task => !task.done).length}</span></h2></div><button className="icon-button" aria-label="Fler alternativ för uppgifter"><Icon name="more"/></button></div><div className="task-list">{tasks.map(task => <label key={task.id} className={`task-row ${task.done ? 'task-done' : ''}`}><input type="checkbox" checked={task.done} onChange={() => setTasks(tasks.map(item => item.id === task.id ? { ...item, done: !item.done } : item))}/><span className="custom-check"><Icon name="check" size={13}/></span><span className="task-copy"><b>{task.title}</b><small>{task.meta}</small></span></label>)}</div><button className="add-task" onClick={() => setNewItem(true)}><Icon name="plus" size={16}/> Lägg till uppgift</button></div>
+        <div className="right-column"><div className="panel tasks-panel"><div className="panel-heading"><div><div className="panel-overline">SMÅ SAKER, GJORDA</div><h2>Familjeuppgifter <span className="heading-count">{tasks.filter(task => !task.done).length}</span></h2></div><button className="icon-button" aria-label="Fler alternativ för uppgifter"><Icon name="more"/></button></div><div className="task-list">{tasks.length ? tasks.map(task => <label key={task.id} className={'task-row ' + (task.done ? 'task-done' : '')}><input type="checkbox" checked={task.done} onChange={() => setTasks(tasks.map(item => item.id === task.id ? { ...item, done: !item.done } : item))}/><span className="custom-check"><Icon name="check" size={13}/></span><span className="task-copy"><b>{task.title}</b><small>{task.meta}</small></span></label>) : <p className="task-empty">Inga uppgifter ännu.</p>}</div><button className="add-task" onClick={() => setNewItem(true)}><Icon name="plus" size={16}/> Lägg till uppgift</button></div>
           <div className="quote-card"><div className="quote-art"><span className="sun-disc"/><span className="hill hill-one"/><span className="hill hill-two"/><span className="hill hill-three"/></div><div className="quote-copy"><span className="quote-label"><Icon name="sparkle" size={14}/> EN LITEN PÅMINNELSE</span><p>”Det bästa med minnen är att skapa dem.”</p><small>Ge plats åt något fint idag.</small></div></div>
         </div></section>
         <footer className="page-footer"><span>För vardagens små ögonblick.</span><span>FamilyHub <b>·</b> {activeFamily.name}</span></footer>

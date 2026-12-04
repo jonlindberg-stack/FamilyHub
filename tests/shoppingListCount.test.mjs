@@ -13,6 +13,20 @@ test('navigation renders only a positive, active-family pending count', () => {
   assert.match(app, /onPendingCountChange=\{reportPendingCount\}/)
 })
 
+test('dashboard shopping CTA uses the active count and has no fixed open-list copy', () => {
+  assert.match(app, /visiblePendingItemCount === null \? 'Inköpslistan' : `\$\{visiblePendingItemCount\}/)
+  assert.match(app, /Familjens gemensamma inköpslista/)
+  assert.doesNotMatch(app, /Öppna\s*<small>inköpslistan/)
+  assert.doesNotMatch(app, /3\s*<small>händelser/)
+})
+
+test('dashboard does not preload sample agenda or task entries', () => {
+  assert.match(app, /const events: [^\n]+ = \[\]/)
+  assert.match(app, /const initialTasks: DashboardTask\[\] = \[\]/)
+  assert.match(app, /Inga planerade händelser ännu/)
+  assert.match(app, /Inga uppgifter ännu/)
+})
+
 test('initial navigation count uses a count-only query and never loads list history', () => {
   assert.match(app, /shoppingList\.getRealtimeListInfo\(resolvedFamilyId\)/)
   assert.match(api, /\.select\('id', \{ count: 'exact', head: true \}\)[\s\S]*?\.eq\('is_completed', false\)/)

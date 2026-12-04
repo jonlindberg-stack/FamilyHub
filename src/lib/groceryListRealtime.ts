@@ -1,6 +1,7 @@
 import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js'
 import type { Database } from './database.types'
 import type { ShoppingItem } from './shoppingList'
+import type { GroceryForecastDismissal } from './groceryForecastDismissals'
 
 export type GroceryListRealtimeEvent = {
   eventType: 'INSERT' | 'UPDATE'
@@ -15,6 +16,25 @@ export type GroceryListSyncNotice = {
   listId: string
   change?: GroceryListRealtimeEvent
   reconcile?: boolean
+}
+
+export function subscribeToGroceryForecastDismissals(
+  client: Pick<SupabaseClient<Database>, 'channel' | 'removeChannel'>,
+  familyId: string,
+  onChange: (dismissal: GroceryForecastDismissal) => void,
+  onStatus: (status: string) => void,
+): () => void {
+  const filter = `family_id=eq.${familyId}`
+  const channel: RealtimeChannel = client.channel(`grocery-forecast-dismissals:${familyId}`)
+    .on('postgres_changes', {
+      event: 'INSERT', schema: 'public', table: 'grocery_forecast_dismissals', filter,
+    }, payload => onChange(payload.new as unknown as GroceryForecastDismissal))
+    .on('postgres_changes', {
+      event: 'UPDATE', schema: 'public', table: 'grocery_forecast_dismissals', filter,
+    }, payload => onChange(payload.new as unknown as GroceryForecastDismissal))
+
+  channel.subscribe(onStatus)
+  return () => { void client.removeChannel(channel) }
 }
 
 export function subscribeToGroceryList(

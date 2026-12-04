@@ -1,16 +1,23 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { shoppingList } from '../../lib/shoppingListApi'
 import { findExistingGroceryItem, getExistingListProductDisposition, splitShoppingItems, type ShoppingItem, type ShoppingSnapshot } from '../../lib/shoppingList'
 import { getGroceryQuickPicks, getGrocerySuggestions, makeCustomGroceryProduct, resolveEnterProduct, type GrocerySuggestion } from '../../lib/grocerySuggestions'
 import { calculateGroceryPurchaseForecasts, type GroceryPurchaseForecast } from '../../lib/groceryPurchaseForecast'
+import { groceryForecastDismissals } from '../../lib/groceryForecastDismissalsApi'
+import { filterDismissedPurchaseForecasts, mergeForecastDismissal, type GroceryForecastDismissal } from '../../lib/groceryForecastDismissals'
 import { formatPurchaseIntervalLabel, groceryForecastAddLabel, purchaseForecastStatusLabel } from '../../lib/groceryText'
-import { GROCERY_LIST_SYNC_EVENT, type GroceryListSyncNotice } from '../../lib/groceryListRealtime'
+import { GROCERY_LIST_SYNC_EVENT, subscribeToGroceryForecastDismissals, type GroceryListSyncNotice } from '../../lib/groceryListRealtime'
+import { normalizeGroceryItemKey } from '../../lib/groceryCatalog'
+import { supabase } from '../../lib/supabase'
 
 type Props = { familyId: string; familyName: string; userId: string; onPendingCountChange: (familyId: string, count: number | null) => void; onListReady: (familyId: string, listId: string) => void }
 
 export function ShoppingList({ familyId, familyName, userId, onPendingCountChange, onListReady }: Props) {
   const [snapshot, setSnapshot] = useState<ShoppingSnapshot | null>(null)
   const snapshotRef = useRef<ShoppingSnapshot | null>(null)
+  const [forecastDismissals, setForecastDismissals] = useState<GroceryForecastDismissal[] | null>(null)
+  const [forecastDismissalError, setForecastDismissalError] = useState('')
+  const [dismissingForecastKeys, setDismissingForecastKeys] = useState<Set<string>>(() => new Set())
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -23,6 +30,8 @@ export function ShoppingList({ familyId, familyName, userId, onPendingCountChang
   const adding = useRef(false)
   const quantitySaving = useRef(false)
   const nameInput = useRef<HTMLInputElement>(null)
+  const forecastDismissalRevision = useRef(0)
+  const dismissingForecastKeysRef = useRef(new Set<string>())
 
   function commitSnapshot(next: ShoppingSnapshot | null) {
     snapshotRef.current = next
@@ -32,6 +41,70 @@ export function ShoppingList({ familyId, familyName, userId, onPendingCountChang
       onPendingCountChange(familyId, splitShoppingItems(next.items).pending.length)
     } else {
       onPendingCountChange(familyId, null)
+    }
+  }
+
+  const loadForecastDismissals = useCallback(async () => {
+    const revision = ++forecastDismissalRevision.current
+    try {
+      const dismissals = await groceryForecastDismissals.list(familyId)
+      if (revision !== forecastDismissalRevision.current) return
+      setForecastDismissals(dismissals)
+      setForecastDismissalError('')
+    } catch {
+      if (revision === forecastDismissalRevision.current) {
+        setForecastDismissalError('Familjens prognosval kunde inte synkas. Försök igen.')
+      }
+    }
+  }, [familyId])
+
+  useEffect(() => {
+    let active = true
+    let connected = false
+    setForecastDismissals(null)
+    setForecastDismissalError('')
+    const unsubscribe = subscribeToGroceryForecastDismissals(supabase, familyId, dismissal => {
+      if (!active) return
+      forecastDismissalRevision.current += 1
+      setForecastDismissals(current => mergeForecastDismissal(current ?? [], dismissal))
+      setForecastDismissalError('')
+    }, status => {
+      if (!active) return
+      if (status === 'SUBSCRIBED') {
+        connected = true
+        void loadForecastDismissals()
+      } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+        connected = false
+        setForecastDismissalError('Familjens prognoser kunde inte synkas just nu.')
+      }
+    })
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible' && connected) void loadForecastDismissals()
+    }
+    document.addEventListener('visibilitychange', handleVisibility)
+    return () => {
+      active = false
+      forecastDismissalRevision.current += 1
+      document.removeEventListener('visibilitychange', handleVisibility)
+      unsubscribe()
+    }
+  }, [familyId, loadForecastDismissals])
+
+  async function dismissPurchaseForecast(forecast: GroceryPurchaseForecast) {
+    const key = normalizeGroceryItemKey(forecast.productName)
+    if (!key || dismissingForecastKeysRef.current.has(key)) return
+    dismissingForecastKeysRef.current.add(key)
+    setDismissingForecastKeys(new Set(dismissingForecastKeysRef.current))
+    setForecastDismissalError('')
+    try {
+      const dismissal = await groceryForecastDismissals.upsert(familyId, forecast.productName, forecast.lastPurchasedAt)
+      forecastDismissalRevision.current += 1
+      setForecastDismissals(current => mergeForecastDismissal(current ?? [], dismissal))
+    } catch {
+      setForecastDismissalError('Förslaget kunde inte döljas. Kontrollera anslutningen och försök igen.')
+    } finally {
+      dismissingForecastKeysRef.current.delete(key)
+      setDismissingForecastKeys(new Set(dismissingForecastKeysRef.current))
     }
   }
 
@@ -211,8 +284,11 @@ export function ShoppingList({ familyId, familyName, userId, onPendingCountChang
   const history = snapshot?.history ?? []
   const suggestions = getGrocerySuggestions(name, history, familyId, { limit: 7, existingItems: items })
   const quickPicks = getGroceryQuickPicks(history, familyId, { limit: 6, existingItems: items })
-  const purchaseForecasts = calculateGroceryPurchaseForecasts(history, familyId, Date.now(), items)
+  const calculatedPurchaseForecasts = calculateGroceryPurchaseForecasts(history, familyId, Date.now(), items)
     .filter((forecast): forecast is GroceryPurchaseForecast & { status: 'approaching' | 'due' } => forecast.status !== 'early')
+  const purchaseForecasts = forecastDismissals === null
+    ? []
+    : filterDismissedPurchaseForecasts(calculatedPurchaseForecasts, forecastDismissals, familyId)
 
   function renderItem(item: ShoppingItem) {
     const isEditing = editingQuantity === item.id
@@ -244,15 +320,19 @@ export function ShoppingList({ familyId, familyName, userId, onPendingCountChang
       <input className="shopping-add-quantity" value={quantity} onChange={event => setQuantity(event.target.value)} placeholder="Mängd" aria-label="Mängd (valfritt)" maxLength={80} disabled={!snapshot || loading || busy}/>
       <button className="button button-dark" type="submit" disabled={!name.trim() || !snapshot || loading || busy}><span aria-hidden="true">＋</span><span>Lägg till</span></button>
     </form>
+    {forecastDismissalError && <div className="shopping-error" role="alert"><span>{forecastDismissalError}</span><button type="button" onClick={() => void loadForecastDismissals()}>Försök igen</button></div>}
     {!name.trim() && !loading && snapshot && purchaseForecasts.length > 0 && <section className="grocery-forecasts" aria-labelledby="grocery-forecasts-heading">
       <div className="grocery-forecasts-heading"><h2 id="grocery-forecasts-heading">{'Dags att fylla p\u00e5?'}</h2></div>
-      <ul>{purchaseForecasts.map(forecast => <li key={forecast.productName}>
+      <ul>{purchaseForecasts.map(forecast => {
+        const forecastKey = normalizeGroceryItemKey(forecast.productName)
+        return <li className="grocery-forecast-row" key={forecastKey}>
         <button type="button" className="grocery-forecast" disabled={busy} onClick={() => chooseProduct(makeCustomGroceryProduct(forecast.productName))}>
           <span className="grocery-forecast-product"><strong>{forecast.productName}</strong><small>{formatPurchaseIntervalLabel(forecast.medianIntervalDays)}</small></span>
           <span className={`grocery-forecast-status ${forecast.status === 'due' ? 'grocery-forecast-status-due' : ''}`}>{purchaseForecastStatusLabel(forecast.status)}</span>
           <span className="grocery-forecast-action">{groceryForecastAddLabel}</span>
         </button>
-      </li>)}</ul>
+        <button type="button" className="grocery-forecast-dismiss" aria-label={`Dölj ${forecast.productName} från familjens prognoser`} title="Dölj för familjen" disabled={busy || dismissingForecastKeys.has(forecastKey)} onClick={() => void dismissPurchaseForecast(forecast)}>×</button>
+      </li>})}</ul>
     </section>}
     {!name.trim() && !loading && snapshot && <div className="grocery-quick-picks" aria-label="Vanliga varor"><span>Snabbval</span>{quickPicks.map(product => {
       const existing = findExistingGroceryItem(product.name, items)
